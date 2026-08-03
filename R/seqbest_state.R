@@ -29,7 +29,19 @@ new_seqbest_state <- function(arms = NULL, history = NULL, params = NULL,
   }
 
   if (is.null(params)) {
-    params <- list(h = NA_real_, d = NA_real_)
+    params <- list(
+      h = NA_real_,
+      d = NA_real_,
+      h1 = NA_real_,
+      h2 = NA_real_,
+      d1 = NA_real_,
+      d2 = NA_real_,
+      alpha = 0.05,
+      beta = 0.2,
+      psi1 = 0,
+      psi2 = 0.1,
+      mu0 = 0
+    )
   }
 
   if (is.null(stopping)) {
@@ -51,9 +63,83 @@ new_seqbest_state <- function(arms = NULL, history = NULL, params = NULL,
 #' Initialize a new sequential experiment state
 #'
 #' @param initial_data Optional initial batch of data.
+#' @param alpha Type I error target used by the solver and decision rule.
+#' @param beta Type II error target used by the solver and decision rule.
+#' @param psi1 First effect-size margin used by the solver and decision rule.
+#' @param psi2 Second effect-size margin used by the solver and decision rule.
+#' @param mu0 Baseline mean that treatment arms are compared against.
+#' @param fit_solver_params Logical; if TRUE and initial_data is supplied,
+#'   estimate h1, h2, d1, and d2 using fit_h_d and store them in state$params.
 #' @return A seqbest_state object.
-initialize_state <- function(initial_data = NULL) {
-  state <- new_seqbest_state()
+initialize_state <- function(initial_data = NULL,
+                             alpha = 0.05,
+                             beta = 0.2,
+                             psi1 = 0,
+                             psi2 = 0.1,
+                             mu0 = 0,
+                             fit_solver_params = TRUE) {
+  for (nm in c("alpha", "beta", "psi1", "psi2", "mu0")) {
+    val <- get(nm)
+    if (!is.numeric(val) || length(val) != 1L || is.na(val)) {
+      stop(sprintf("%s must be a single non-missing numeric value", nm))
+    }
+  }
+
+  if (alpha <= 0 || alpha >= 1) {
+    stop("alpha must be in (0, 1)")
+  }
+
+  if (beta <= 0 || beta >= 1) {
+    stop("beta must be in (0, 1)")
+  }
+
+  if (psi1 < 0 || psi2 <= psi1) {
+    stop("psi1 and psi2 must satisfy 0 <= psi1 < psi2")
+  }
+
+  h1 <- NA_real_
+  h2 <- NA_real_
+  d1 <- NA_real_
+  d2 <- NA_real_
+
+  if (!is.logical(fit_solver_params) || length(fit_solver_params) != 1L || is.na(fit_solver_params)) {
+    stop("fit_solver_params must be a single TRUE/FALSE value")
+  }
+
+  if (isTRUE(fit_solver_params) && !is.null(initial_data)) {
+    if (!exists("fit_h_d", mode = "function")) {
+      stop("fit_h_d is not available; load solver_interface.R or the seqbest package before initialize_state")
+    }
+
+    solver_fit <- fit_h_d(
+      data = initial_data,
+      psi1 = psi1,
+      psi2 = psi2,
+      alpha = alpha,
+      beta = beta
+    )
+
+    h1 <- as.numeric(solver_fit$h1)
+    h2 <- as.numeric(solver_fit$h2)
+    d1 <- as.numeric(solver_fit$d1)
+    d2 <- as.numeric(solver_fit$d2)
+  }
+
+  state <- new_seqbest_state(
+    params = list(
+      h = NA_real_,
+      d = NA_real_,
+      h1 = h1,
+      h2 = h2,
+      d1 = d1,
+      d2 = d2,
+      alpha = as.numeric(alpha),
+      beta = as.numeric(beta),
+      psi1 = as.numeric(psi1),
+      psi2 = as.numeric(psi2),
+      mu0 = as.numeric(mu0)
+    )
+  )
 
   if (!is.null(initial_data)) {
     state <- update_state(state, initial_data)
