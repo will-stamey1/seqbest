@@ -1,0 +1,128 @@
+---
+title: "seqbest: Automatic Two-Phase Workflow Walkthrough"
+output: html_document
+---
+
+## Goal
+
+This example shows the automatic workflow style where the user provides
+custom sampler functions and then calls `run_two_phase_workflow()` once.
+
+## Setup
+
+```{r setup, message=FALSE, warning=FALSE}
+set.seed(20260802)
+
+if (!requireNamespace("nloptr", quietly = TRUE)) {
+  stop("Please install 'nloptr' before running this example: install.packages('nloptr')")
+}
+if (!requireNamespace("Rcpp", quietly = TRUE)) {
+  stop("Please install 'Rcpp' before running this example: install.packages('Rcpp')")
+}
+
+source(file.path("R", "solver_interface.R"))
+source(file.path("R", "seqbest_state.R"))
+source(file.path("R", "sequential_workflow.R"))
+```
+
+## Generate synthetic data stream
+
+```{r data-stream}
+arm_names <- c("A", "B", "C")
+true_means <- c(A = 0.02, B = 0.18, C = 0.05)
+true_sd <- c(A = 0.25, B = 0.25, C = 0.25)
+
+n_pool_per_arm <- 400
+pool <- do.call(
+  rbind,
+  lapply(arm_names, function(a) {
+    data.frame(
+      arm = a,
+      outcome = rnorm(n_pool_per_arm, mean = true_means[[a]], sd = true_sd[[a]]),
+      stringsAsFactors = FALSE
+    )
+  })
+)
+
+cursor <- setNames(as.list(rep(0L, length(arm_names))), arm_names)
+
+pull_samples <- function(arms, n_per_arm) {
+  parts <- list()
+
+  for (a in arms) {
+    start <- cursor[[a]] + 1L
+    end <- min(cursor[[a]] + as.integer(n_per_arm), n_pool_per_arm)
+
+    if (start > n_pool_per_arm) {
+      stop(sprintf("No more simulated data left for arm %s", a))
+    }
+
+    arm_rows <- pool[pool$arm == a, , drop = FALSE]
+    parts[[a]] <- arm_rows[start:end, c("arm", "outcome"), drop = FALSE]
+    cursor[[a]] <<- end
+  }
+
+  do.call(rbind, parts)
+}
+```
+
+## Initialize experiment state
+
+```{r initialize}
+initial_data <- pull_samples(arms = arm_names, n_per_arm = 8L)
+
+state0 <- initialize_experiment(
+  initial_data = initial_data,
+  alpha = 0.05,
+  beta = 0.2,
+  psi1 = 0.00,
+  psi2 = 0.10,
+  mu0 = 0
+)
+
+state0$params[c("h1", "h2", "d1", "d2", "alpha", "beta", "psi1", "psi2", "mu0")]
+```
+
+## Define custom samplers for automatic execution
+
+```{r samplers}
+# Phase 1: draw equal numbers from each currently active arm.
+phase1_sampler <- function(state, active_arms, round) {
+  pull_samples(arms = active_arms, n_per_arm = 4L)
+}
+
+# Phase 2: draw from only the selected best arm.
+phase2_sampler <- function(state, best_arm, round) {
+  pull_samples(arms = best_arm, n_per_arm = 3L)
+}
+```
+
+## Run the full two-phase workflow
+
+```{r run-workflow}
+state_final <- run_two_phase_workflow(
+  state = state0,
+  phase1_sampler = phase1_sampler,
+  phase1_arm_stopping_rule = phase1_arm_stopping_placeholder,
+  phase1_best_arm_test = phase1_best_arm_test_placeholder,
+  phase2_sampler = phase2_sampler,
+  phase2_stopping_rule = phase2_stopping_placeholder,
+  phase2_superiority_test = phase2_superiority_test_placeholder,
+  max_phase1_rounds = 100,
+  max_phase2_rounds = 100
+)
+```
+
+## Inspect outputs
+
+```{r inspect}
+state_final$stopping
+state_final$decision
+summary(state_final)
+```
+
+## Notes
+
+- This pattern is convenient when data ingestion is fully programmatic.
+- Use the manual example if a person decides each next batch interactively.
+- The same stopping/test functions are used in both styles.

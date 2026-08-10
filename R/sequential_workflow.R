@@ -6,20 +6,28 @@
 #' @param psi1 First effect-size margin used by the solver and decision rule.
 #' @param psi2 Second effect-size margin used by the solver and decision rule.
 #' @param mu0 Baseline mean that treatment arms are compared against.
+#' @param fit_solver_params Logical; if TRUE and initial_data is supplied,
+#'   estimate h1, h2, d1, and d2 using fit_h_d and store them in state$params.
 #' @return A seqbest_state object.
 initialize_experiment <- function(initial_data = NULL,
                                   alpha = 0.05,
                                   beta = 0.2,
                                   psi1 = 0,
                                   psi2 = 0.1,
-                                  mu0 = 0) {
+                                  mu0 = 0,
+                                  fit_solver_params = TRUE) {
+  if (!exists("initialize_state", mode = "function")) {
+    stop("initialize_state is not available; source R/seqbest_state.R or load the seqbest package before initialize_experiment")
+  }
+
   initialize_state(
     initial_data = initial_data,
     alpha = alpha,
     beta = beta,
     psi1 = psi1,
     psi2 = psi2,
-    mu0 = mu0
+    mu0 = mu0,
+    fit_solver_params = fit_solver_params
   )
 }
 
@@ -359,7 +367,7 @@ run_two_phase_workflow <- function(
 
   state$stopping$phase1 <- list(
     rounds = phase1_round,
-    arm_stopped = as.list(arm_stopped),
+    arm_stopped = arm_stopped,
     best_arm = best_arm,
     test_passed = isTRUE(phase1_pass)
   )
@@ -536,6 +544,14 @@ update_and_check <- function(
       arm_stopped <- stats::setNames(rep(FALSE, length(arm_names)), arm_names)
       state$stopping$phase1$rounds <- 0L
     } else {
+      if (is.list(arm_stopped)) {
+        arm_stopped <- unlist(arm_stopped, use.names = TRUE)
+      }
+      arm_stopped <- as.logical(arm_stopped)
+      if (any(is.na(arm_stopped))) {
+        stop("state$stopping$phase1$arm_stopped must be coercible to logical")
+      }
+
       # Include newly observed arms while preserving previous stop flags.
       missing_arms <- setdiff(arm_names, names(arm_stopped))
       if (length(missing_arms)) {
@@ -559,7 +575,7 @@ update_and_check <- function(
     }
 
     state$stopping$phase1$rounds <- phase1_round
-    state$stopping$phase1$arm_stopped <- as.list(arm_stopped)
+    state$stopping$phase1$arm_stopped <- arm_stopped
 
     active_arms <- names(arm_stopped)[!arm_stopped]
     if (length(active_arms)) {

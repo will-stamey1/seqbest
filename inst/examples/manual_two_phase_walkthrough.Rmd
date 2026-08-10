@@ -1,0 +1,187 @@
+---
+title: "seqbest: Manual Two-Phase Workflow Walkthrough"
+output: html_document
+---
+
+## Goal
+
+This example shows a user workflow where data arrives in batches.
+At each step we:
+
+1. Submit a new batch.
+2. Update the state.
+3. Check whether to continue sampling.
+4. See which arm(s) to sample next.
+5. Detect phase-end tests and their outcomes.
+
+## Setup
+
+```{r setup, message=FALSE, warning=FALSE}
+knitr::opts_knit$set(root.dir = rstudioapi::getActiveProject())
+set.seed(20260802)
+
+if (!requireNamespace("nloptr", quietly = TRUE)) {
+  stop("Please install 'nloptr' before running this example: install.packages('nloptr')")
+}
+if (!requireNamespace("Rcpp", quietly = TRUE)) {
+  stop("Please install 'Rcpp' before running this example: install.packages('Rcpp')")
+}
+library(here)
+# Source package files directly from the project root.
+source(here::here("R", "solver_interface.R"))
+source(here::here("R", "seqbest_state.R"))
+source(here::here("R", "sequential_workflow.R"))
+```
+
+## Generate realistic synthetic data
+
+```{r generate-data}
+# Three treatment arms with different true means.
+arm_names <- c("A", "B", "C")
+true_means <- c(A = 0.02, B = 0.18, C = 0.05)
+true_sd <- c(A = 0.25, B = 0.25, C = 0.25)
+
+# Pre-generate a data pool to emulate incoming real batches.
+n_pool_per_arm <- 3000
+pool <- do.call(
+  rbind,
+  lapply(arm_names, function(a) {
+    data.frame(
+      arm = a,
+      outcome = rnorm(n_pool_per_arm, mean = true_means[[a]], sd = true_sd[[a]]),
+      stringsAsFactors = FALSE
+    )
+  })
+)
+
+# Cursor for each arm: how many observations have been consumed so far.
+cursor <- setNames(as.list(rep(0L, length(arm_names))), arm_names)
+```
+
+## Helper: draw next user-supplied batch from the pool
+
+```{r helper-batch}
+next_batch_from_pool <- function(active_arms, n_per_arm = 4L) {
+  if (!length(active_arms)) {
+    return(data.frame(arm = character(), outcome = numeric(), stringsAsFactors = FALSE))
+  }
+
+  if (!all(active_arms %in% names(cursor))) {
+    missing <- setdiff(active_arms, names(cursor))
+    stop(sprintf("Unknown active arm(s): %s", paste(missing, collapse = ", ")))
+  }
+
+  parts <- list()
+
+  for (a in active_arms) {
+    consumed <- as.integer(cursor[[a]])
+    start <- consumed + 1L
+    end <- min(consumed + as.integer(n_per_arm), n_pool_per_arm)
+
+    if (start > n_pool_per_arm) {
+      stop(sprintf("No more simulated data left for arm %s", a))
+    }
+
+    arm_rows <- pool[pool$arm == a, , drop = FALSE]
+    parts[[a]] <- arm_rows[start:end, c("arm", "outcome"), drop = FALSE]
+
+    cursor[[a]] <<- end
+  }
+
+  do.call(rbind, parts)
+}
+```
+
+## Initialize state from an initial batch and experiment parameters
+
+```{r init-state}
+# Initial equal-allocation batch.
+initial_data <- next_batch_from_pool(active_arms = arm_names, n_per_arm = 8L)
+
+state <- initialize_experiment(
+  initial_data = initial_data,
+  alpha = 0.05,
+  beta = 0.2,
+  psi1 = 0.00,
+  psi2 = 0.10,
+  mu0 = 0
+)
+
+# initialize_state now fits and stores h1, h2, d1, d2 (if initial_data is given).
+state$params[c("h1", "h2", "d1", "d2", "alpha", "beta", "psi1", "psi2", "mu0")]
+```
+
+
+## Manual sequential operation
+
+```{r manual-loop}
+# Start in phase 1 by sampling all arms.
+active_arms <- arm_names
+continue_sampling <- TRUE
+max_steps <- 50
+step <- 0L
+
+log_df <- data.frame(
+  step = integer(),
+  phase = character(),
+  continue_sampling = logical(),
+  active_arms = character(),
+  phase_result = character(),
+  message = character(),
+  stringsAsFactors = FALSE
+)
+
+while (continue_sampling && step < max_steps) {
+  step <- step + 1L
+
+  # In phase 1 we can sample all active arms; in phase 2 only one arm remains active.
+  n_per_arm <- if (identical(state$stopping$phase, "phase2")) 3L else 4L
+  new_batch <- next_batch_from_pool(active_arms = active_arms, n_per_arm = n_per_arm)
+
+  out <- update_and_check(
+    state = state,
+    new_batch = new_batch,
+    phase1_arm_stopping_rule = phase1_arm_stopping_placeholder,
+    phase1_best_arm_test = phase1_best_arm_test_placeholder,
+    phase2_stopping_rule = phase2_stopping_placeholder,
+    phase2_superiority_test = phase2_superiority_test_placeholder
+  )
+
+  state <- out$state
+  continue_sampling <- isTRUE(out$continue_sampling)
+  active_arms <- as.character(out$active_arms)
+
+  # Record one row per message for easier reading.
+  for (msg in out$messages) {
+    log_df <- rbind(
+      log_df,
+      data.frame(
+        step = step,
+        phase = as.character(out$phase),
+        continue_sampling = continue_sampling,
+        active_arms = paste(active_arms, collapse = ","),
+        phase_result = ifelse(is.na(out$phase_result), "", out$phase_result),
+        message = msg,
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+}
+
+log_df
+```
+
+## Final state summary
+
+```{r final-state}
+state$decision
+state$stopping
+summary(state)
+```
+
+## Notes
+
+- This document uses generated numeric outcomes, but the same calls work with user-provided real batches.
+- The key manual API is update_and_check(state, new_batch, ...).
+- Use out$continue_sampling and out$active_arms to decide what to sample next.
+- Use out$phase_result and out$messages to detect and report phase-end test outcomes.

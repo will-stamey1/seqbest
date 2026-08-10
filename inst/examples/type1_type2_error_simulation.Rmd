@@ -1,0 +1,94 @@
+---
+title: "seqbest: Type I and Type II Error Simulation"
+output: html_document
+---
+
+## Goal
+
+Estimate empirical Type I and Type II error rates for the current two-phase
+workflow implementation.
+
+- Type I error: reject null when null is true.
+- Type II error: fail to reject null when alternative is true.
+
+## Setup
+
+```{r setup, message=FALSE, warning=FALSE}
+set.seed(20260802)
+
+if (!requireNamespace("nloptr", quietly = TRUE)) {
+  stop("Please install 'nloptr': install.packages('nloptr')")
+}
+if (!requireNamespace("Rcpp", quietly = TRUE)) {
+  stop("Please install 'Rcpp': install.packages('Rcpp')")
+}
+
+source(file.path("R", "solver_interface.R"))
+source(file.path("R", "seqbest_state.R"))
+source(file.path("R", "sequential_workflow.R"))
+source(file.path("R", "simulation_error_rates.R"))
+```
+
+## Define scenarios
+
+```{r scenarios}
+mu0 <- 0
+alpha_target <- 0.05
+beta_target <- 0.20
+psi1 <- 0.00
+psi2 <- 0.10
+
+# Null scenario: all arms at baseline (or below).
+null_means <- c(A = 0.00, B = 0.00, C = 0.00)
+
+# Alternative scenario: one truly superior arm.
+alt_means <- c(A = 0.00, B = 0.16, C = 0.00)
+```
+
+## Run simulation
+
+```{r run-simulation}
+sim_res <- simulate_error_rates(
+  n_sim = 200,
+  null_means = null_means,
+  alt_means = alt_means,
+  mu0 = mu0,
+  alpha = alpha_target,
+  beta = beta_target,
+  psi1 = psi1,
+  psi2 = psi2,
+  outcome_sd = 0.25,
+  initial_n_per_arm = 12,
+  phase1_n_per_arm = 4,
+  phase2_n_per_batch = 4,
+  max_phase1_rounds = 100,
+  max_phase2_rounds = 100,
+  seed = 20260802
+)
+```
+
+## Inspect estimated error rates
+
+```{r inspect-estimates}
+sim_res$estimates
+```
+
+## Basic calibration check
+
+```{r calibration-check}
+cat("Empirical Type I:", round(sim_res$estimates$type1_hat, 4),
+    " Target alpha:", sim_res$estimates$alpha_target, "\n")
+cat("Empirical Type II:", round(sim_res$estimates$type2_hat, 4),
+    " Target beta:", sim_res$estimates$beta_target, "\n")
+cat("Empirical Power:", round(sim_res$estimates$power_hat, 4), "\n")
+cat("Null failures:", sim_res$null$n_failed,
+    "Alternative failures:", sim_res$alternative$n_failed, "\n")
+```
+
+## Notes
+
+- Increase n_sim (for example, 1000+) for more stable Monte Carlo estimates.
+- If failure counts are non-zero, inspect sim_res$null$errors or
+  sim_res$alternative$errors.
+- You can vary null_means and alt_means to test sensitivity under different
+  effect-size regimes.
