@@ -8,7 +8,8 @@
 #' @param mu0 Baseline mean that treatment arms are compared against.
 #' @param fit_solver_params Logical; if TRUE and initial_data is supplied,
 #'   estimate h1, h2, d1, and d2 using fit_h_d and store them in state$params.
-#' @return A seqbest_state object.
+#' @return A seqbest_state object. When the solver is fit, state$fit_quality
+#'   reports the achieved alpha/beta and their gaps from the requested targets.
 initialize_experiment <- function(initial_data = NULL,
                                   alpha = 0.05,
                                   beta = 0.2,

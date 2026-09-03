@@ -3,8 +3,7 @@
 This package should be split into three layers:
 
 1. Core solver layer
-   - Implements the statistical solver that estimates the $h$ and $d$ parameters.
-   - This is the part that can eventually be implemented in C++ for performance.
+   - Implements the statistical solver that estimates the $h$ and $d$ parameters using R and nloptr.
    - The R-facing API should stay simple and predictable.
 
 2. Sequential experiment workflow layer
@@ -24,8 +23,6 @@ This package should be split into three layers:
   - Functions for initialization, batch submission, stopping checks, and state updates.
 - R/decision_support.R
   - Functions for treatment decisions, summaries, and reporting.
-- src/solver.cpp
-  - C++ implementation of the numerical solver.
 - man/
   - Generated documentation for exported functions.
 - tests/

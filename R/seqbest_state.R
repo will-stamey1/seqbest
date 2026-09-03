@@ -12,9 +12,10 @@
 #' @param params A list with solver parameters.
 #' @param stopping A list describing the stopping status.
 #' @param decision The current decision output.
+#' @param fit_quality A list describing how well the solver met alpha/beta targets.
 #' @return An object of class "seqbest_state".
 new_seqbest_state <- function(arms = NULL, history = NULL, params = NULL,
-                              stopping = NULL, decision = NULL) {
+                              stopping = NULL, decision = NULL, fit_quality = NULL) {
   if (is.null(arms)) {
     arms <- list()
   }
@@ -54,7 +55,8 @@ new_seqbest_state <- function(arms = NULL, history = NULL, params = NULL,
       history = history,
       params = params,
       stopping = stopping,
-      decision = decision
+      decision = decision,
+      fit_quality = fit_quality
     ),
     class = "seqbest_state"
   )
@@ -70,7 +72,8 @@ new_seqbest_state <- function(arms = NULL, history = NULL, params = NULL,
 #' @param mu0 Baseline mean that treatment arms are compared against.
 #' @param fit_solver_params Logical; if TRUE and initial_data is supplied,
 #'   estimate h1, h2, d1, and d2 using fit_h_d and store them in state$params.
-#' @return A seqbest_state object.
+#' @return A seqbest_state object. When the solver is fit, state$fit_quality
+#'   reports the achieved alpha/beta and their gaps from the requested targets.
 initialize_state <- function(initial_data = NULL,
                              alpha = 0.05,
                              beta = 0.2,
@@ -101,6 +104,7 @@ initialize_state <- function(initial_data = NULL,
   h2 <- NA_real_
   d1 <- NA_real_
   d2 <- NA_real_
+  fit_quality <- NULL
 
   if (!is.logical(fit_solver_params) || length(fit_solver_params) != 1L || is.na(fit_solver_params)) {
     stop("fit_solver_params must be a single TRUE/FALSE value")
@@ -123,6 +127,23 @@ initialize_state <- function(initial_data = NULL,
     h2 <- as.numeric(solver_fit$h2)
     d1 <- as.numeric(solver_fit$d1)
     d2 <- as.numeric(solver_fit$d2)
+
+    achieved_alpha <- as.numeric(solver_fit$alphaback)
+    achieved_beta <- as.numeric(solver_fit$betaback)
+
+    fit_quality <- list(
+      requested_alpha = as.numeric(alpha),
+      achieved_alpha = achieved_alpha,
+      alpha_gap = achieved_alpha - as.numeric(alpha),
+      abs_alpha_gap = abs(achieved_alpha - as.numeric(alpha)),
+      requested_beta = as.numeric(beta),
+      achieved_beta = achieved_beta,
+      beta_gap = achieved_beta - as.numeric(beta),
+      abs_beta_gap = abs(achieved_beta - as.numeric(beta)),
+      solve_loss = as.numeric(solver_fit$solve_loss),
+      converged = identical(as.numeric(solver_fit$error), 0),
+      error_message = as.character(solver_fit$error_message %||% "")
+    )
   }
 
   state <- new_seqbest_state(
@@ -138,7 +159,8 @@ initialize_state <- function(initial_data = NULL,
       psi1 = as.numeric(psi1),
       psi2 = as.numeric(psi2),
       mu0 = as.numeric(mu0)
-    )
+    ),
+    fit_quality = fit_quality
   )
 
   if (!is.null(initial_data)) {

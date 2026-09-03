@@ -15,8 +15,4 @@ License: What license is it under?
 Encoding: UTF-8
 LazyData: true
 Imports:
-  nloptr,
-  Rcpp (>= 1.0.12)
-LinkingTo:
-    Rcpp
-SystemRequirements: C++17
+  nloptr

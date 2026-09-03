@@ -11,80 +11,6 @@
 #' @param ... Additional arguments passed to the solver.
 #' @return An object of class "seqbest_solver".
 
-.seqbest_source_dir <- local({
-  src <- NULL
-  frame1 <- tryCatch(sys.frame(1), error = function(e) NULL)
-  if (!is.null(frame1) && exists("ofile", envir = frame1, inherits = FALSE)) {
-    ofile <- get("ofile", envir = frame1, inherits = FALSE)
-    if (is.character(ofile) && length(ofile) == 1L && nzchar(ofile)) {
-      src <- dirname(normalizePath(ofile, winslash = "/", mustWork = FALSE))
-    }
-  }
-  src
-})
-
-find_seqbest_root <- function(start_dir = getwd()) {
-  current <- normalizePath(start_dir, winslash = "/", mustWork = FALSE)
-  seen <- character(0)
-
-  repeat {
-    if (current %in% seen) {
-      return(NULL)
-    }
-    seen <- c(seen, current)
-
-    desc <- file.path(current, "DESCRIPTION")
-    src_cpp <- file.path(current, "src", "solver.cpp")
-    if (file.exists(desc) && file.exists(src_cpp)) {
-      return(current)
-    }
-
-    parent <- dirname(current)
-    if (identical(parent, current)) {
-      return(NULL)
-    }
-    current <- parent
-  }
-}
-
-resolve_solver_cpp_path <- function() {
-  candidates <- c(
-    file.path(getwd(), "src", "solver.cpp"),
-    if (!is.null(.seqbest_source_dir)) {
-      file.path(dirname(.seqbest_source_dir), "src", "solver.cpp")
-    } else {
-      NULL
-    },
-    {
-      root <- find_seqbest_root(getwd())
-      if (!is.null(root)) file.path(root, "src", "solver.cpp") else NULL
-    },
-    {
-      if (!is.null(.seqbest_source_dir)) {
-        root <- find_seqbest_root(.seqbest_source_dir)
-        if (!is.null(root)) file.path(root, "src", "solver.cpp") else NULL
-      } else {
-        NULL
-      }
-    },
-    system.file("src", "solver.cpp", package = "seqbest")
-  )
-
-  candidates <- unique(Filter(function(p) is.character(p) && length(p) == 1L && nzchar(p), candidates))
-  existing <- Filter(file.exists, candidates)
-
-  if (length(existing) == 0L) {
-    stop(
-      sprintf(
-        "Could not locate solver.cpp. Tried: %s",
-        paste(candidates, collapse = "; ")
-      )
-    )
-  }
-
-  normalizePath(existing[[1]], winslash = "/", mustWork = TRUE)
-}
-
 safe_log_pnorm_r <- function(x) {
   log(pmax(stats::pnorm(x), 1e-300))
 }
@@ -118,7 +44,7 @@ hs_stats_r <- function(first_samps, K) {
 
 beta_integrand_r <- function(t, h1, h2, d1, d2, K, psi1, psi2) {
   if (h1 <= 0 || h2 <= 0 || d1 <= 0 || d2 <= 0) {
-    return(0)
+    return(rep(0, length(t)))
   }
 
   mu1 <- -h1 * d1 * (psi2 - psi1) / psi2
@@ -126,7 +52,7 @@ beta_integrand_r <- function(t, h1, h2, d1, d2, K, psi1, psi2) {
   sd2 <- h1 * d1 / (h2 * d2)
 
   if (!is.finite(sd2) || sd2 <= 0) {
-    return(0)
+    return(rep(0, length(t)))
   }
 
   log_val <- (K - 1) * safe_log_pnorm_r(t - mu1) +
@@ -138,14 +64,14 @@ beta_integrand_r <- function(t, h1, h2, d1, d2, K, psi1, psi2) {
 
 alpha_integrand_r <- function(t, h1, h2, d1, d2, K) {
   if (h1 <= 0 || h2 <= 0 || d1 <= 0 || d2 <= 0) {
-    return(0)
+    return(rep(0, length(t)))
   }
 
   mu3 <- 2 * h1 * d1 / d2
   sd2 <- h1 * d1 / (h2 * d2)
 
   if (!is.finite(sd2) || sd2 <= 0) {
-    return(0)
+    return(rep(0, length(t)))
   }
 
   log_val <- (K - 1) * safe_log_pnorm_r(t) +
@@ -166,8 +92,8 @@ integrate_to_infinity_r <- function(integrand, lower, n_steps = 4000L) {
   t1 <- lower + u1 / (1 - u1)
   jac0 <- 1 / ((1 - u0)^2)
   jac1 <- 1 / ((1 - u1)^2)
-  f0 <- vapply(t0, integrand, numeric(1)) * jac0
-  f1 <- vapply(t1, integrand, numeric(1)) * jac1
+  f0 <- integrand(t0) * jac0
+  f1 <- integrand(t1) * jac1
 
   sum(0.5 * (f0 + f1) * h)
 }
@@ -215,16 +141,9 @@ hs_eval_r <- function(hd, samp_vars, samp_ps, psi1, psi2, K, alpha, beta) {
 
 fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
                     alpha = 0.05, beta = 0.2, tol = 1e-8,
-                    hd_start = c(0.1, 0.1, 2, 2),
-                    engine = c("r", "cpp"), ...) {
-  engine <- match.arg(engine)
-
+                    hd_start = c(0.1, 0.1, 2, 2), ...) {
   if (!requireNamespace("nloptr", quietly = TRUE)) {
     stop("Package 'nloptr' is required for SLSQP-style constrained optimization.")
-  }
-
-  if (identical(engine, "cpp") && !exists("cpp_hs_eval", mode = "function")) {
-    Rcpp::sourceCpp(resolve_solver_cpp_path())
   }
 
   if (is.null(K)) {
@@ -250,20 +169,12 @@ fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
     stop("data must be a data frame or a list of numeric vectors")
   }
 
-  stats <- if (identical(engine, "cpp")) {
-    cpp_hs_stats(first_samps, K)
-  } else {
-    hs_stats_r(first_samps, K)
-  }
+  stats <- hs_stats_r(first_samps, K)
   samp_vars <- as.numeric(stats$samp_vars)
   samp_ps <- as.numeric(stats$samp_ps)
 
   eval_hd <- function(x) {
-    if (identical(engine, "cpp")) {
-      cpp_hs_eval(x, samp_vars, samp_ps, psi1, psi2, K, alpha, beta)
-    } else {
-      hs_eval_r(x, samp_vars, samp_ps, psi1, psi2, K, alpha, beta)
-    }
+    hs_eval_r(x, samp_vars, samp_ps, psi1, psi2, K, alpha, beta)
   }
 
   x0 <- c(
@@ -347,7 +258,7 @@ fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
     c(
       list(
         data = data,
-        method = sprintf("%s_solver", engine),
+        method = "r_solver",
         status = "computed"
       ),
       result

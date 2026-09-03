@@ -16,9 +16,6 @@ set.seed(20260802)
 if (!requireNamespace("nloptr", quietly = TRUE)) {
   stop("Please install 'nloptr' before running this example: install.packages('nloptr')")
 }
-if (!requireNamespace("Rcpp", quietly = TRUE)) {
-  stop("Please install 'Rcpp' before running this example: install.packages('Rcpp')")
-}
 
 source(file.path("R", "solver_interface.R"))
 source(file.path("R", "seqbest_state.R"))
