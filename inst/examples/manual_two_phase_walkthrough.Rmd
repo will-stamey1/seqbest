@@ -19,19 +19,9 @@ At each step we:
 ```{r setup, message=FALSE, warning=FALSE}
 set.seed(20260802)
 
-if (!requireNamespace("nloptr", quietly = TRUE)) {
-  stop("Please install 'nloptr' before running this example: install.packages('nloptr')")
-}
-# Find the package's R/ folder whether chunks run from the package root
-# (RStudio project, line by line) or from inst/examples (knitting).
-r_dir <- Filter(
-  function(d) file.exists(file.path(d, "solver_interface.R")),
-  c("R", file.path("..", "..", "R"))
-)[1]
-if (is.na(r_dir)) {
-  stop("Can't find the seqbest R/ folder. Open the seqbest project or knit from inst/examples.")
-}
-for (f in list.files(r_dir, pattern = "\\.R$", full.names = TRUE)) source(f)
+# Uses the installed package. Install it first from the package folder with
+# devtools::install(), or use devtools::load_all() instead while developing.
+library(seqbest)
 ```
 
 ## Generate realistic synthetic data
@@ -108,8 +98,8 @@ state <- seqbest_start(
   mu0 = 0
 )
 
-# seqbest_start() fits and stores h1, h2, d1, d2 (if initial_data is given).
-state$params[c("h1", "h2", "d1", "d2", "alpha", "beta", "psi1", "psi2", "mu0")]
+# seqbest_start() fits and stores h1, h2, d1, d2.
+state
 ```
 
 
@@ -118,11 +108,8 @@ state$params[c("h1", "h2", "d1", "d2", "alpha", "beta", "psi1", "psi2", "mu0")]
 ```{r manual-loop}
 # First check the stopping rules on the pilot alone (no new batch):
 # phase 1 can end right here if n0 observations per arm are already enough.
-out <- update_and_check(state)
-state <- out$state
-continue_sampling <- isTRUE(out$continue_sampling)
-active_arms <- as.character(out$active_arms)
-out$messages
+state <- seqbest_add(state)
+state$message
 
 max_steps <- 50
 step <- 0L
@@ -130,41 +117,30 @@ step <- 0L
 log_df <- data.frame(
   step = integer(),
   phase = character(),
-  continue_sampling = logical(),
-  active_arms = character(),
-  phase_result = character(),
+  next_arms = character(),
   message = character(),
   stringsAsFactors = FALSE
 )
 
-while (continue_sampling && step < max_steps) {
+while (length(next_arms(state)) && step < max_steps) {
   step <- step + 1L
 
-  # In phase 1 we can sample all active arms; in phase 2 only one arm remains active.
-  n_per_arm <- if (identical(state$stopping$phase, "phase2")) 3L else 4L
-  new_batch <- next_batch_from_pool(active_arms = active_arms, n_per_arm = n_per_arm)
+  # In phase 1 we sample every arm still sampling; in phase 2 only the selected arm.
+  n_per_arm <- if (identical(state$phase, "phase2")) 3L else 4L
+  new_batch <- next_batch_from_pool(active_arms = next_arms(state), n_per_arm = n_per_arm)
 
-  out <- update_and_check(state = state, new_batch = new_batch)
+  state <- seqbest_add(state, new_batch)
 
-  state <- out$state
-  continue_sampling <- isTRUE(out$continue_sampling)
-  active_arms <- as.character(out$active_arms)
-
-  # Record one row per message for easier reading.
-  for (msg in out$messages) {
-    log_df <- rbind(
-      log_df,
-      data.frame(
-        step = step,
-        phase = as.character(out$phase),
-        continue_sampling = continue_sampling,
-        active_arms = paste(active_arms, collapse = ","),
-        phase_result = ifelse(is.na(out$phase_result), "", out$phase_result),
-        message = msg,
-        stringsAsFactors = FALSE
-      )
+  log_df <- rbind(
+    log_df,
+    data.frame(
+      step = step,
+      phase = state$phase,
+      next_arms = paste(next_arms(state), collapse = ","),
+      message = state$message,
+      stringsAsFactors = FALSE
     )
-  }
+  )
 }
 
 log_df
@@ -173,14 +149,14 @@ log_df
 ## Final state summary
 
 ```{r final-state}
+state
 state$decision
-state$stopping
 summary(state)
 ```
 
 ## Notes
 
 - This document uses generated numeric outcomes, but the same calls work with user-provided real batches.
-- The key manual API is update_and_check(state, new_batch); call update_and_check(state) once first to check the pilot.
-- Use out$continue_sampling and out$active_arms to decide what to sample next.
-- Use out$phase_result and out$messages to detect and report phase-end test outcomes.
+- The key manual API is state <- seqbest_add(state, new_batch); call seqbest_add(state) once first to check the pilot.
+- next_arms(state) says which arms to sample next; it is empty once a decision is reached.
+- state$decision holds the recommendation and the numbers behind it; print(state) shows where things stand.

@@ -1,21 +1,3 @@
-#' Fit the h and d parameters
-#'
-#' @param data A data object containing the observed outcomes and treatment data.
-#' @param psi1 Numeric value for the first treatment parameter.
-#' @param psi2 Numeric value for the second treatment parameter.
-#' @param K Number of treatment arms.
-#' @param alpha The alpha-level constraint.
-#' @param beta The beta-level constraint.
-#' @param tol Numerical tolerance for the solver.
-#' @param hd_start Initial values for h1, h2, d1, d2.
-#' @param d1_bounds,d2_bounds Lower and upper limits for d1 and d2. The
-#'   default lower limit of 1 keeps the critical values mu0 + psi2 / d at or
-#'   below mu0 + psi2. d1 is capped at 20 because the Eq. 10 loss keeps
-#'   decreasing (very slowly) as d1 grows, so without a cap the optimizer
-#'   drifts toward d1 = Inf, h1 = 0 and never converges.
-#' @param ... Additional arguments passed to the solver.
-#' @return An object of class "seqbest_solver".
-
 safe_log_pnorm_r <- function(x) {
   log(pmax(stats::pnorm(x), 1e-300))
 }
@@ -59,7 +41,7 @@ hs_stats_r <- function(first_samps, K) {
 #' @param means Pilot sample means, one per arm.
 #' @param tau Standard deviation of each phase-I weighted mean.
 #' @return Numeric vector of selection probabilities summing to 1.
-#' @keywords internal
+#' @noRd
 selection_probs_r <- function(means, tau) {
   K <- length(means)
   p <- vapply(seq_len(K), function(i) {
@@ -174,6 +156,24 @@ hs_eval_r <- function(hd, samp_vars, samp_means, psi1, psi2, K, alpha, beta) {
   )
 }
 
+#' Fit the h and d parameters
+#'
+#' @param data A data object containing the observed outcomes and treatment data.
+#' @param psi1 Numeric value for the first treatment parameter.
+#' @param psi2 Numeric value for the second treatment parameter.
+#' @param K Number of treatment arms.
+#' @param alpha The alpha-level constraint.
+#' @param beta The beta-level constraint.
+#' @param tol Numerical tolerance for the solver.
+#' @param hd_start Initial values for h1, h2, d1, d2.
+#' @param d1_bounds,d2_bounds Lower and upper limits for d1 and d2. The
+#'   default lower limit of 1 keeps the critical values mu0 + psi2 / d at or
+#'   below mu0 + psi2. d1 is capped at 20 because the Eq. 10 loss keeps
+#'   decreasing (very slowly) as d1 grows, so without a cap the optimizer
+#'   drifts toward d1 = Inf, h1 = 0 and never converges.
+#' @param ... Additional arguments passed to the solver.
+#' @return An object of class "seqbest_solver".
+#' @noRd
 fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
                     alpha = 0.05, beta = 0.2, tol = 1e-8,
                     hd_start = c(0.1, 0.1, 2, 2),

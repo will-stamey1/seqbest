@@ -13,6 +13,7 @@
 #' @param phase2_n_per_batch New samples per batch in phase 2.
 #' @param max_rounds Max number of batches across both phases.
 #' @return A list containing reject_null, state, and optional error_message.
+#' @export
 simulate_seqbest_trial <- function(
     true_means,
     mu0 = 0,
@@ -68,7 +69,7 @@ simulate_seqbest_trial <- function(
 
   # Draw from the known normal distributions; batch size depends on the phase.
   sampler <- function(state, arms, round) {
-    n <- if (identical(state$stopping$phase, "phase2")) phase2_n_per_batch else phase1_n_per_arm
+    n <- if (identical(state$phase, "phase2")) phase2_n_per_batch else phase1_n_per_arm
     make_batch(arms, n)
   }
 
@@ -108,6 +109,7 @@ simulate_seqbest_trial <- function(
 #' @param max_rounds Max number of batches across both phases.
 #' @param seed Optional integer seed for reproducibility.
 #' @return A list containing scenario-level estimates and replicate details.
+#' @export
 simulate_error_rates <- function(
     n_sim = 500L,
     null_means,

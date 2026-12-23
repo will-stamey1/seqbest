@@ -13,20 +13,9 @@ a custom sampler function and then calls `seqbest_run()` once.
 ```{r setup, message=FALSE, warning=FALSE}
 set.seed(20260802)
 
-if (!requireNamespace("nloptr", quietly = TRUE)) {
-  stop("Please install 'nloptr' before running this example: install.packages('nloptr')")
-}
-
-# Find the package's R/ folder whether chunks run from the package root
-# (RStudio project, line by line) or from inst/examples (knitting).
-r_dir <- Filter(
-  function(d) file.exists(file.path(d, "solver_interface.R")),
-  c("R", file.path("..", "..", "R"))
-)[1]
-if (is.na(r_dir)) {
-  stop("Can't find the seqbest R/ folder. Open the seqbest project or knit from inst/examples.")
-}
-for (f in list.files(r_dir, pattern = "\\.R$", full.names = TRUE)) source(f)
+# Uses the installed package. Install it first from the package folder with
+# devtools::install(), or use devtools::load_all() instead while developing.
+library(seqbest)
 ```
 
 ## Generate synthetic data stream
@@ -84,7 +73,7 @@ state0 <- seqbest_start(
   mu0 = 0
 )
 
-state0$params[c("h1", "h2", "d1", "d2", "alpha", "beta", "psi1", "psi2", "mu0")]
+state0
 ```
 
 ## Define a sampler for automatic execution
@@ -93,7 +82,7 @@ state0$params[c("h1", "h2", "d1", "d2", "alpha", "beta", "psi1", "psi2", "mu0")]
 # The sampler supplies new draws for the requested arms: in phase 1 the arms
 # still sampling, in phase 2 only the selected arm (3 at a time there).
 sampler <- function(state, arms, round) {
-  n <- if (identical(state$stopping$phase, "phase2")) 3L else 4L
+  n <- if (identical(state$phase, "phase2")) 3L else 4L
   pull_samples(arms = arms, n_per_arm = n)
 }
 ```
@@ -107,7 +96,7 @@ state_final <- seqbest_run(state0, sampler, max_rounds = 200)
 ## Inspect outputs
 
 ```{r inspect}
-state_final$stopping
+state_final
 state_final$decision
 summary(state_final)
 ```

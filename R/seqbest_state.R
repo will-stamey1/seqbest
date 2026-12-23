@@ -1,92 +1,124 @@
 #' Helper for null-coalescing
 #'
-#' @keywords internal
+#' @noRd
 "%||%" <- function(x, y) {
   if (is.null(x)) y else x
 }
 
-#' Create a new seqbest state object
+#' Check and standardise a batch of observations
 #'
-#' @param arms A named list of per-arm summaries.
-#' @param history A data frame recording all observed outcomes.
-#' @param params A list with solver parameters.
-#' @param stopping A list describing the stopping status.
-#' @param decision The current decision output.
-#' @param fit_quality A list describing how well the solver met alpha/beta targets.
-#' @return An object of class "seqbest_state".
-new_seqbest_state <- function(arms = NULL, history = NULL, params = NULL,
-                              stopping = NULL, decision = NULL, fit_quality = NULL) {
-  if (is.null(arms)) {
-    arms <- list()
+#' Accepts a data frame or list with columns arm and outcome, and optionally
+#' batch_id. Stops on any other column, on missing arm labels, on missing or
+#' non-finite outcomes, and (when known_arms is given) on arms that are not
+#' already in the experiment.
+#'
+#' @param batch A data frame or list of new observations.
+#' @param known_arms Arm names already in the state, or NULL to skip that check.
+#' @param what Name of the argument, used in error messages.
+#' @return The batch as a data frame, with arm as character.
+#' @noRd
+check_batch <- function(batch, known_arms = NULL, what = "new_batch") {
+  if (!is.list(batch)) {
+    stop(sprintf("%s must be a data frame or list", what))
   }
 
-  if (is.null(history)) {
-    history <- data.frame(
-      batch_id = integer(),
-      arm = character(),
-      outcome = numeric(),
+  extra <- setdiff(names(batch), c("arm", "outcome", "batch_id"))
+  if (length(extra)) {
+    stop(sprintf(
+      "%s has unexpected column(s): %s. Allowed columns are arm, outcome and batch_id.",
+      what, paste(extra, collapse = ", ")
+    ))
+  }
+  if (!all(c("arm", "outcome") %in% names(batch))) {
+    stop(sprintf("%s must contain 'arm' and 'outcome' columns", what))
+  }
+
+  if (!is.data.frame(batch)) {
+    batch <- data.frame(
+      batch_id = batch$batch_id %||% 1,
+      arm = batch$arm,
+      outcome = batch$outcome,
       stringsAsFactors = FALSE
     )
   }
-
-  if (is.null(params)) {
-    params <- list(
-      h1 = NA_real_,
-      h2 = NA_real_,
-      d1 = NA_real_,
-      d2 = NA_real_,
-      alpha = 0.05,
-      beta = 0.2,
-      psi1 = 0,
-      psi2 = 0.1,
-      mu0 = 0
-    )
+  if (nrow(batch) == 0L) {
+    stop(sprintf("%s must contain at least one row", what))
   }
 
-  if (is.null(stopping)) {
-    stopping <- list(status = "not_started", reached = FALSE)
+  batch$arm <- as.character(batch$arm)
+  if (anyNA(batch$arm) || !all(nzchar(batch$arm))) {
+    stop(sprintf("%s has missing arm labels", what))
   }
 
-  structure(
-    list(
-      arms = arms,
-      history = history,
-      params = params,
-      stopping = stopping,
-      decision = decision,
-      fit_quality = fit_quality
-    ),
-    class = "seqbest_state"
-  )
+  # An all-NA column arrives as logical, so report it as missing, not non-numeric.
+  if (!is.numeric(batch$outcome) && !all(is.na(batch$outcome))) {
+    stop(sprintf("%s: outcome must be numeric", what))
+  }
+  bad <- which(!is.finite(as.numeric(batch$outcome)))
+  if (length(bad)) {
+    stop(sprintf(
+      "%s has %d missing or non-finite outcome(s) (rows %s); remove or fix them first",
+      what, length(bad), paste(utils::head(bad, 5), collapse = ", ")
+    ))
+  }
+
+  if (!is.null(known_arms)) {
+    unknown <- setdiff(unique(batch$arm), known_arms)
+    if (length(unknown)) {
+      stop(sprintf(
+        "%s has arm(s) that are not in the experiment: %s. The arms are set by initial_data in seqbest_start(): %s",
+        what, paste(unknown, collapse = ", "), paste(known_arms, collapse = ", ")
+      ))
+    }
+  }
+
+  batch
 }
-
 #' Start a sequential best-treatment experiment
 #'
-#' @param initial_data Optional initial batch of data.
+#' Checks the pilot data, fits the design constants h1, h2, d1 and d2 with
+#' fit_h_d(), and returns the state that seqbest_add() and seqbest_run() work
+#' on.
+#'
+#' @param initial_data Pilot data: a data frame (or list) with columns arm and
+#'   outcome, and optionally batch_id. It must contain at least n0
+#'   observations for every arm, and it fixes the set of arms. The first n0
+#'   of each arm form the pilot.
 #' @param alpha Type I error target used by the solver and decision rule.
 #' @param beta Type II error target used by the solver and decision rule.
 #' @param psi1 First effect-size margin used by the solver and decision rule.
 #' @param psi2 Second effect-size margin used by the solver and decision rule.
 #' @param mu0 Baseline mean that treatment arms are compared against.
-#' @param n0 Phase-I pilot size per arm. initial_data must contain at least
-#'   n0 observations for every arm; the first n0 of each arm form the pilot
-#'   (paper default 30; use more for clearly non-normal outcomes).
+#' @param n0 Phase-I pilot size per arm (paper default 30; use more for
+#'   clearly non-normal outcomes).
 #' @param m0 Phase-II pilot size: the selected arm gets at least m0 new
 #'   observations in phase 2 before its stopping rule is checked (paper
 #'   default 30; use more for clearly non-normal outcomes).
-#' @param fit_solver_params Logical; if TRUE and initial_data is supplied,
-#'   estimate h1, h2, d1, and d2 using fit_h_d and store them in state$params.
-#' @return A seqbest_state object. When the solver is fit, state$fit_quality
-#'   reports the achieved alpha/beta and their gaps from the requested targets.
-seqbest_start <- function(initial_data = NULL,
+#' @return A seqbest_state object with these fields:
+#'   \describe{
+#'     \item{params}{alpha, beta, psi1, psi2, mu0, n0, m0 and the fitted h1, h2, d1, d2.}
+#'     \item{fit}{How well the solver met the alpha and beta targets.}
+#'     \item{data}{Every observation, one row each: batch_id, phase, arm, outcome.}
+#'     \item{phase}{"phase1", "phase2" or "done".}
+#'     \item{stopped}{Named logical, TRUE for arms that met the phase-1 stopping rule.}
+#'     \item{selected}{The arm chosen at the end of phase 1 (NA before that).}
+#'     \item{next_arms}{The arms to sample next; empty once done. See next_arms().}
+#'     \item{decision}{NULL until done, then the recommendation and the numbers behind it.}
+#'     \item{message}{A one-line description of where the procedure stands.}
+#'   }
+#' @export
+seqbest_start <- function(initial_data,
                           alpha = 0.05,
                           beta = 0.2,
                           psi1 = 0,
                           psi2 = 0.1,
                           mu0 = 0,
                           n0 = 30L,
-                          m0 = 30L,
-                          fit_solver_params = TRUE) {
+                          m0 = 30L) {
+  if (missing(initial_data) || is.null(initial_data)) {
+    stop("initial_data is required: the pilot data with at least n0 observations per arm")
+  }
+
   for (nm in c("alpha", "beta", "psi1", "psi2", "mu0")) {
     val <- get(nm)
     if (!is.numeric(val) || length(val) != 1L || is.na(val)) {
@@ -113,181 +145,187 @@ seqbest_start <- function(initial_data = NULL,
     }
   }
 
+  initial_data <- check_batch(initial_data, what = "initial_data")
+
   # Every arm needs a full pilot of n0 observations.
-  if (!is.null(initial_data)) {
-    arm_counts <- table(initial_data$arm)
-    too_small <- arm_counts[arm_counts < n0]
-    if (length(too_small)) {
-      stop(sprintf(
-        "initial_data needs at least n0 = %d observations per arm; too few for: %s",
-        as.integer(n0),
-        paste(sprintf("%s (%d)", names(too_small), as.integer(too_small)), collapse = ", ")
-      ))
-    }
+  arm_counts <- table(initial_data$arm)
+  too_small <- arm_counts[arm_counts < n0]
+  if (length(too_small)) {
+    stop(sprintf(
+      "initial_data needs at least n0 = %d observations per arm; too few for: %s",
+      as.integer(n0),
+      paste(sprintf("%s (%d)", names(too_small), as.integer(too_small)), collapse = ", ")
+    ))
   }
 
-  h1 <- NA_real_
-  h2 <- NA_real_
-  d1 <- NA_real_
-  d2 <- NA_real_
-  fit_quality <- NULL
-
-  if (!is.logical(fit_solver_params) || length(fit_solver_params) != 1L || is.na(fit_solver_params)) {
-    stop("fit_solver_params must be a single TRUE/FALSE value")
-  }
-
-  if (isTRUE(fit_solver_params) && !is.null(initial_data)) {
-    solver_fit <- fit_h_d(
-      data = initial_data,
-      psi1 = psi1,
-      psi2 = psi2,
-      alpha = alpha,
-      beta = beta
-    )
-
-    h1 <- as.numeric(solver_fit$h1)
-    h2 <- as.numeric(solver_fit$h2)
-    d1 <- as.numeric(solver_fit$d1)
-    d2 <- as.numeric(solver_fit$d2)
-
-    achieved_alpha <- as.numeric(solver_fit$alphaback)
-    achieved_beta <- as.numeric(solver_fit$betaback)
-
-    fit_quality <- list(
-      requested_alpha = as.numeric(alpha),
-      achieved_alpha = achieved_alpha,
-      alpha_gap = achieved_alpha - as.numeric(alpha),
-      abs_alpha_gap = abs(achieved_alpha - as.numeric(alpha)),
-      requested_beta = as.numeric(beta),
-      achieved_beta = achieved_beta,
-      beta_gap = achieved_beta - as.numeric(beta),
-      abs_beta_gap = abs(achieved_beta - as.numeric(beta)),
-      solve_loss = as.numeric(solver_fit$solve_loss),
-      converged = identical(as.numeric(solver_fit$error), 0),
-      error_message = as.character(solver_fit$error_message %||% "")
-    )
-  }
-
-  state <- new_seqbest_state(
-    params = list(
-      h1 = h1,
-      h2 = h2,
-      d1 = d1,
-      d2 = d2,
-      alpha = as.numeric(alpha),
-      beta = as.numeric(beta),
-      psi1 = as.numeric(psi1),
-      psi2 = as.numeric(psi2),
-      mu0 = as.numeric(mu0),
-      n0 = as.integer(n0),
-      m0 = as.integer(m0)
-    ),
-    fit_quality = fit_quality
+  solver_fit <- fit_h_d(
+    data = initial_data,
+    psi1 = psi1,
+    psi2 = psi2,
+    alpha = alpha,
+    beta = beta
   )
 
-  if (!is.null(initial_data)) {
-    state <- update_state(state, initial_data)
-  }
+  arms <- unique(initial_data$arm)
 
+  state <- structure(
+    list(
+      params = list(
+        alpha = as.numeric(alpha),
+        beta = as.numeric(beta),
+        psi1 = as.numeric(psi1),
+        psi2 = as.numeric(psi2),
+        mu0 = as.numeric(mu0),
+        n0 = as.integer(n0),
+        m0 = as.integer(m0),
+        h1 = as.numeric(solver_fit$h1),
+        h2 = as.numeric(solver_fit$h2),
+        d1 = as.numeric(solver_fit$d1),
+        d2 = as.numeric(solver_fit$d2)
+      ),
+      fit = list(
+        achieved_alpha = as.numeric(solver_fit$alphaback),
+        achieved_beta = as.numeric(solver_fit$betaback),
+        converged = identical(as.numeric(solver_fit$error), 0),
+        message = as.character(solver_fit$error_message %||% "")
+      ),
+      data = data.frame(
+        batch_id = integer(0),
+        phase = character(0),
+        arm = character(0),
+        outcome = numeric(0),
+        stringsAsFactors = FALSE
+      ),
+      phase = "phase1",
+      stopped = stats::setNames(rep(FALSE, length(arms)), arms),
+      selected = NA_character_,
+      next_arms = arms,
+      decision = NULL,
+      message = "Pilot loaded. Call seqbest_add(state) to check whether it is already enough."
+    ),
+    class = "seqbest_state"
+  )
+
+  add_rows(state, initial_data)
+}
+
+#' Append checked observations to state$data, tagged with the current phase
+#' @noRd
+add_rows <- function(state, batch) {
+  batch_id <- if ("batch_id" %in% names(batch)) {
+    batch$batch_id
+  } else {
+    max(c(0L, state$data$batch_id)) + 1L
+  }
+  state$data <- rbind(state$data, data.frame(
+    batch_id = batch_id,
+    phase = state$phase,
+    arm = batch$arm,
+    outcome = as.numeric(batch$outcome),
+    stringsAsFactors = FALSE
+  ))
   state
 }
 
-#' Update a seqbest state with a new batch of observations
+#' Outcomes for one arm in one phase
+#' @noRd
+arm_outcomes <- function(state, arm, phase = "phase1") {
+  d <- state$data
+  d$outcome[d$arm == arm & d$phase == phase]
+}
+
+#' Arms to sample next
 #'
 #' @param state A seqbest_state object.
-#' @param batch A data frame or list containing arm and outcome data.
-#' @return An updated seqbest_state object.
-update_state <- function(state, batch) {
-  if (!inherits(state, "seqbest_state")) {
-    stop("state must inherit from 'seqbest_state'")
-  }
-
-  if (is.list(batch) && !is.data.frame(batch)) {
-    batch <- data.frame(
-      batch_id = batch$batch_id %||% 1,
-      arm = batch$arm,
-      outcome = batch$outcome,
-      stringsAsFactors = FALSE
-    )
-  }
-
-  if (!is.data.frame(batch)) {
-    stop("batch must be a data frame or list")
-  }
-
-  if (!all(c("arm", "outcome") %in% names(batch))) {
-    stop("batch must contain 'arm' and 'outcome' columns")
-  }
-
-  if (!"batch_id" %in% names(batch)) {
-    batch$batch_id <- max(c(0, state$history$batch_id)) + seq_len(nrow(batch))
-  }
-
-  for (arm_name in unique(batch$arm)) {
-    arm_rows <- batch[batch$arm == arm_name, , drop = FALSE]
-    outcomes <- as.numeric(arm_rows$outcome)
-
-    if (!arm_name %in% names(state$arms)) {
-      state$arms[[arm_name]] <- list(
-        outcomes = numeric(0),
-        n = 0L,
-        sum = 0,
-        sum_sq = 0,
-        mean = NA_real_,
-        var = NA_real_
-      )
-    }
-
-    arm_state <- state$arms[[arm_name]]
-    arm_state$outcomes <- c(arm_state$outcomes, outcomes)
-    arm_state$n <- length(arm_state$outcomes)
-    arm_state$sum <- sum(arm_state$outcomes)
-    arm_state$sum_sq <- sum(arm_state$outcomes^2)
-
-    if (arm_state$n > 1) {
-      arm_state$mean <- arm_state$sum / arm_state$n
-      arm_state$var <- (arm_state$sum_sq - (arm_state$sum^2 / arm_state$n)) / (arm_state$n - 1)
-    } else {
-      arm_state$mean <- arm_state$sum
-      arm_state$var <- NA_real_
-    }
-
-    state$arms[[arm_name]] <- arm_state
-  }
-
-  state$history <- rbind(state$history, batch)
-  state$stopping$status <- "updated"
-  state$stopping$reached <- FALSE
-
-  state
+#' @return Character vector of arm names: the arms still sampling in phase 1,
+#'   the selected arm in phase 2, and character(0) once a decision is reached.
+#' @export
+next_arms <- function(state) {
+  state$next_arms
 }
 
-#' Summarize a seqbest state
+#' Per-arm summary of a seqbest experiment
 #'
 #' @param object A seqbest_state object.
-#' @param ... Additional arguments.
-#' @return A list with summary information.
+#' @param ... Unused.
+#' @return A data frame with one row per arm: phase-1 n, mean, weighted mean
+#'   and sd; phase-2 n, mean and weighted mean (selected arm only); and status
+#'   (sampling, stopped, selected). The weighted means (Eq. 5 and 8) are the
+#'   Xbar and Ybar used by the tests; they are NA until their phase has ended.
+#' @export
 summary.seqbest_state <- function(object, ...) {
-  list(
-    n_batches = length(unique(object$history$batch_id)),
-    n_observations = nrow(object$history),
-    arms = lapply(object$arms, function(x) x[c("n", "mean", "var")]),
-    params = object$params,
-    stopping = object$stopping,
-    decision = object$decision
-  )
+  arms <- names(object$stopped)
+  sd_or_na <- function(x) if (length(x) > 1L) stats::sd(x) else NA_real_
+  mean_or_na <- function(x) if (length(x)) mean(x) else NA_real_
+
+  phase1_over <- !identical(object$phase, "phase1")
+  phase2_over <- identical(object$phase, "done") && !is.null(object$decision$ybar)
+
+  rows <- lapply(arms, function(a) {
+    x <- arm_outcomes(object, a, "phase1")
+    y <- arm_outcomes(object, a, "phase2")
+    is_selected <- identical(a, object$selected)
+    status <- if (is_selected) {
+      "selected"
+    } else if (isTRUE(object$stopped[[a]])) {
+      "stopped"
+    } else {
+      "sampling"
+    }
+    data.frame(
+      arm = a,
+      n1 = length(x),
+      mean1 = mean_or_na(x),
+      weighted_mean1 = if (phase1_over) phase1_weighted_mean(object, a) else NA_real_,
+      sd1 = sd_or_na(x),
+      n2 = length(y),
+      mean2 = mean_or_na(y),
+      weighted_mean2 = if (phase2_over && is_selected) object$decision$ybar else NA_real_,
+      status = status,
+      stringsAsFactors = FALSE
+    )
+  })
+  do.call(rbind, rows)
 }
 
-#' Print a summary of a seqbest state
+#' Print a seqbest experiment
 #'
 #' @param x A seqbest_state object.
-#' @param ... Additional arguments.
+#' @param digits Significant digits for the numbers shown.
+#' @param ... Unused.
 #' @export
-print.seqbest_state <- function(x, ...) {
-  s <- summary(x)
-  cat("seqbest_state\n")
-  cat("- batches:", s$n_batches, "\n")
-  cat("- observations:", s$n_observations, "\n")
-  cat("- stopping:", s$stopping$status, "\n")
+print.seqbest_state <- function(x, digits = 3, ...) {
+  p <- x$params
+  f <- function(v) format(signif(v, digits))
+
+  where <- switch(x$phase,
+    phase1 = sprintf("phase 1, %d of %d arms stopped", sum(x$stopped), length(x$stopped)),
+    phase2 = sprintf("phase 2, sampling arm %s", x$selected),
+    done = "done"
+  )
+  cat("seqbest experiment:", where, "\n")
+  cat(sprintf(
+    "Design: alpha %s, beta %s, psi1 %s, psi2 %s, mu0 %s, n0 %d, m0 %d\n",
+    f(p$alpha), f(p$beta), f(p$psi1), f(p$psi2), f(p$mu0), p$n0, p$m0
+  ))
+  cat(sprintf(
+    "        h1 %s, d1 %s, h2 %s, d2 %s (solver %s)\n\n",
+    f(p$h1), f(p$d1), f(p$h2), f(p$d2),
+    if (isTRUE(x$fit$converged)) "converged" else "did not converge"
+  ))
+
+  tab <- summary(x)
+  if (!any(tab$n2 > 0)) {
+    tab$n2 <- NULL
+    tab$mean2 <- NULL
+  }
+  for (col in c("weighted_mean1", "weighted_mean2")) {
+    if (!is.null(tab[[col]]) && all(is.na(tab[[col]]))) tab[[col]] <- NULL
+  }
+  num <- vapply(tab, is.double, logical(1))
+  tab[num] <- lapply(tab[num], signif, digits = digits)
+  print(tab, row.names = FALSE)
+  cat("\n", x$message, "\n", sep = "")
+
   invisible(x)
 }

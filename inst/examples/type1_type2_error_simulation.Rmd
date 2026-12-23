@@ -16,22 +16,11 @@ workflow implementation.
 ```{r setup, message=FALSE, warning=FALSE}
 set.seed(20260802)
 
-if (!requireNamespace("nloptr", quietly = TRUE)) {
-  stop("Please install 'nloptr': install.packages('nloptr')")
-}
-
 # rmarkdown::render("inst//examples//type1_type2_error_simulation.Rmd", knit_root_dir = getwd())
 
-# Find the package's R/ folder whether chunks run from the package root
-# (RStudio project, line by line) or from inst/examples (knitting).
-r_dir <- Filter(
-  function(d) file.exists(file.path(d, "solver_interface.R")),
-  c("R", file.path("..", "..", "R"))
-)[1]
-if (is.na(r_dir)) {
-  stop("Can't find the seqbest R/ folder. Open the seqbest project or knit from inst/examples.")
-}
-for (f in list.files(r_dir, pattern = "\\.R$", full.names = TRUE)) source(f)
+# Uses the installed package. Install it first from the package folder with
+# devtools::install(), or use devtools::load_all() instead while developing.
+library(seqbest)
 ```
 
 ## Define scenarios

@@ -1,4 +1,5 @@
-source(file.path('R', 'solver_interface.R'))
+library(seqbest)
+fit_h_d <- seqbest:::fit_h_d
 
 result <- fit_h_d(list(
   arm_a = c(1.0, 1.2, 1.1),
