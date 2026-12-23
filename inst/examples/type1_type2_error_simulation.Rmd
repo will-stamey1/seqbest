@@ -20,10 +20,18 @@ if (!requireNamespace("nloptr", quietly = TRUE)) {
   stop("Please install 'nloptr': install.packages('nloptr')")
 }
 
-source(file.path("R", "solver_interface.R"))
-source(file.path("R", "seqbest_state.R"))
-source(file.path("R", "sequential_workflow.R"))
-source(file.path("R", "simulation_error_rates.R"))
+# rmarkdown::render("inst//examples//type1_type2_error_simulation.Rmd", knit_root_dir = getwd())
+
+# Find the package's R/ folder whether chunks run from the package root
+# (RStudio project, line by line) or from inst/examples (knitting).
+r_dir <- Filter(
+  function(d) file.exists(file.path(d, "solver_interface.R")),
+  c("R", file.path("..", "..", "R"))
+)[1]
+if (is.na(r_dir)) {
+  stop("Can't find the seqbest R/ folder. Open the seqbest project or knit from inst/examples.")
+}
+for (f in list.files(r_dir, pattern = "\\.R$", full.names = TRUE)) source(f)
 ```
 
 ## Define scenarios
@@ -46,7 +54,7 @@ alt_means <- c(A = 0.00, B = 0.16, C = 0.00)
 
 ```{r run-simulation}
 sim_res <- simulate_error_rates(
-  n_sim = 200,
+  n_sim = 2,
   null_means = null_means,
   alt_means = alt_means,
   mu0 = mu0,
@@ -55,11 +63,11 @@ sim_res <- simulate_error_rates(
   psi1 = psi1,
   psi2 = psi2,
   outcome_sd = 0.25,
-  initial_n_per_arm = 12,
+  n0 = 30,
+  m0 = 30,
   phase1_n_per_arm = 4,
   phase2_n_per_batch = 4,
-  max_phase1_rounds = 100,
-  max_phase2_rounds = 100,
+  max_rounds = 200,
   seed = 20260802
 )
 ```

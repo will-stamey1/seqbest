@@ -31,8 +31,6 @@ new_seqbest_state <- function(arms = NULL, history = NULL, params = NULL,
 
   if (is.null(params)) {
     params <- list(
-      h = NA_real_,
-      d = NA_real_,
       h1 = NA_real_,
       h2 = NA_real_,
       d1 = NA_real_,
@@ -62,7 +60,7 @@ new_seqbest_state <- function(arms = NULL, history = NULL, params = NULL,
   )
 }
 
-#' Initialize a new sequential experiment state
+#' Start a sequential best-treatment experiment
 #'
 #' @param initial_data Optional initial batch of data.
 #' @param alpha Type I error target used by the solver and decision rule.
@@ -70,17 +68,25 @@ new_seqbest_state <- function(arms = NULL, history = NULL, params = NULL,
 #' @param psi1 First effect-size margin used by the solver and decision rule.
 #' @param psi2 Second effect-size margin used by the solver and decision rule.
 #' @param mu0 Baseline mean that treatment arms are compared against.
+#' @param n0 Phase-I pilot size per arm. initial_data must contain at least
+#'   n0 observations for every arm; the first n0 of each arm form the pilot
+#'   (paper default 30; use more for clearly non-normal outcomes).
+#' @param m0 Phase-II pilot size: the selected arm gets at least m0 new
+#'   observations in phase 2 before its stopping rule is checked (paper
+#'   default 30; use more for clearly non-normal outcomes).
 #' @param fit_solver_params Logical; if TRUE and initial_data is supplied,
 #'   estimate h1, h2, d1, and d2 using fit_h_d and store them in state$params.
 #' @return A seqbest_state object. When the solver is fit, state$fit_quality
 #'   reports the achieved alpha/beta and their gaps from the requested targets.
-initialize_state <- function(initial_data = NULL,
-                             alpha = 0.05,
-                             beta = 0.2,
-                             psi1 = 0,
-                             psi2 = 0.1,
-                             mu0 = 0,
-                             fit_solver_params = TRUE) {
+seqbest_start <- function(initial_data = NULL,
+                          alpha = 0.05,
+                          beta = 0.2,
+                          psi1 = 0,
+                          psi2 = 0.1,
+                          mu0 = 0,
+                          n0 = 30L,
+                          m0 = 30L,
+                          fit_solver_params = TRUE) {
   for (nm in c("alpha", "beta", "psi1", "psi2", "mu0")) {
     val <- get(nm)
     if (!is.numeric(val) || length(val) != 1L || is.na(val)) {
@@ -100,6 +106,26 @@ initialize_state <- function(initial_data = NULL,
     stop("psi1 and psi2 must satisfy 0 <= psi1 < psi2")
   }
 
+  for (nm in c("n0", "m0")) {
+    val <- get(nm)
+    if (!is.numeric(val) || length(val) != 1L || is.na(val) || val < 2) {
+      stop(sprintf("%s must be a single number >= 2", nm))
+    }
+  }
+
+  # Every arm needs a full pilot of n0 observations.
+  if (!is.null(initial_data)) {
+    arm_counts <- table(initial_data$arm)
+    too_small <- arm_counts[arm_counts < n0]
+    if (length(too_small)) {
+      stop(sprintf(
+        "initial_data needs at least n0 = %d observations per arm; too few for: %s",
+        as.integer(n0),
+        paste(sprintf("%s (%d)", names(too_small), as.integer(too_small)), collapse = ", ")
+      ))
+    }
+  }
+
   h1 <- NA_real_
   h2 <- NA_real_
   d1 <- NA_real_
@@ -111,10 +137,6 @@ initialize_state <- function(initial_data = NULL,
   }
 
   if (isTRUE(fit_solver_params) && !is.null(initial_data)) {
-    if (!exists("fit_h_d", mode = "function")) {
-      stop("fit_h_d is not available; load solver_interface.R or the seqbest package before initialize_state")
-    }
-
     solver_fit <- fit_h_d(
       data = initial_data,
       psi1 = psi1,
@@ -148,8 +170,6 @@ initialize_state <- function(initial_data = NULL,
 
   state <- new_seqbest_state(
     params = list(
-      h = NA_real_,
-      d = NA_real_,
       h1 = h1,
       h2 = h2,
       d1 = d1,
@@ -158,7 +178,9 @@ initialize_state <- function(initial_data = NULL,
       beta = as.numeric(beta),
       psi1 = as.numeric(psi1),
       psi2 = as.numeric(psi2),
-      mu0 = as.numeric(mu0)
+      mu0 = as.numeric(mu0),
+      n0 = as.integer(n0),
+      m0 = as.integer(m0)
     ),
     fit_quality = fit_quality
   )
@@ -238,38 +260,6 @@ update_state <- function(state, batch) {
   state$stopping$reached <- FALSE
 
   state
-}
-
-#' Check whether the stopping rule is satisfied
-#'
-#' @param state A seqbest_state object.
-#' @param ... Additional arguments for future stopping-rule logic.
-#' @return An updated seqbest_state object.
-check_stopping <- function(state, ...) {
-  if (!inherits(state, "seqbest_state")) {
-    stop("state must inherit from 'seqbest_state'")
-  }
-
-  state$stopping$status <- "not_reached"
-  state$stopping$reached <- FALSE
-
-  state
-}
-
-#' Make a treatment decision from the current state
-#'
-#' @param state A seqbest_state object.
-#' @return A list describing the decision.
-make_decision <- function(state) {
-  if (!inherits(state, "seqbest_state")) {
-    stop("state must inherit from 'seqbest_state'")
-  }
-
-  list(
-    recommendation = "pending",
-    params = state$params,
-    arm_summaries = lapply(state$arms, function(x) x[c("n", "mean", "var")])
-  )
 }
 
 #' Summarize a seqbest state

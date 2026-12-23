@@ -17,17 +17,21 @@ At each step we:
 ## Setup
 
 ```{r setup, message=FALSE, warning=FALSE}
-knitr::opts_knit$set(root.dir = rstudioapi::getActiveProject())
 set.seed(20260802)
 
 if (!requireNamespace("nloptr", quietly = TRUE)) {
   stop("Please install 'nloptr' before running this example: install.packages('nloptr')")
 }
-library(here)
-# Source package files directly from the project root.
-source(here::here("R", "solver_interface.R"))
-source(here::here("R", "seqbest_state.R"))
-source(here::here("R", "sequential_workflow.R"))
+# Find the package's R/ folder whether chunks run from the package root
+# (RStudio project, line by line) or from inst/examples (knitting).
+r_dir <- Filter(
+  function(d) file.exists(file.path(d, "solver_interface.R")),
+  c("R", file.path("..", "..", "R"))
+)[1]
+if (is.na(r_dir)) {
+  stop("Can't find the seqbest R/ folder. Open the seqbest project or knit from inst/examples.")
+}
+for (f in list.files(r_dir, pattern = "\\.R$", full.names = TRUE)) source(f)
 ```
 
 ## Generate realistic synthetic data
@@ -93,9 +97,9 @@ next_batch_from_pool <- function(active_arms, n_per_arm = 4L) {
 
 ```{r init-state}
 # Initial equal-allocation batch.
-initial_data <- next_batch_from_pool(active_arms = arm_names, n_per_arm = 8L)
+initial_data <- next_batch_from_pool(active_arms = arm_names, n_per_arm = 30L)
 
-state <- initialize_experiment(
+state <- seqbest_start(
   initial_data = initial_data,
   alpha = 0.05,
   beta = 0.2,
@@ -104,7 +108,7 @@ state <- initialize_experiment(
   mu0 = 0
 )
 
-# initialize_state now fits and stores h1, h2, d1, d2 (if initial_data is given).
+# seqbest_start() fits and stores h1, h2, d1, d2 (if initial_data is given).
 state$params[c("h1", "h2", "d1", "d2", "alpha", "beta", "psi1", "psi2", "mu0")]
 ```
 
@@ -112,9 +116,14 @@ state$params[c("h1", "h2", "d1", "d2", "alpha", "beta", "psi1", "psi2", "mu0")]
 ## Manual sequential operation
 
 ```{r manual-loop}
-# Start in phase 1 by sampling all arms.
-active_arms <- arm_names
-continue_sampling <- TRUE
+# First check the stopping rules on the pilot alone (no new batch):
+# phase 1 can end right here if n0 observations per arm are already enough.
+out <- update_and_check(state)
+state <- out$state
+continue_sampling <- isTRUE(out$continue_sampling)
+active_arms <- as.character(out$active_arms)
+out$messages
+
 max_steps <- 50
 step <- 0L
 
@@ -135,14 +144,7 @@ while (continue_sampling && step < max_steps) {
   n_per_arm <- if (identical(state$stopping$phase, "phase2")) 3L else 4L
   new_batch <- next_batch_from_pool(active_arms = active_arms, n_per_arm = n_per_arm)
 
-  out <- update_and_check(
-    state = state,
-    new_batch = new_batch,
-    phase1_arm_stopping_rule = phase1_arm_stopping_placeholder,
-    phase1_best_arm_test = phase1_best_arm_test_placeholder,
-    phase2_stopping_rule = phase2_stopping_placeholder,
-    phase2_superiority_test = phase2_superiority_test_placeholder
-  )
+  out <- update_and_check(state = state, new_batch = new_batch)
 
   state <- out$state
   continue_sampling <- isTRUE(out$continue_sampling)
@@ -179,6 +181,6 @@ summary(state)
 ## Notes
 
 - This document uses generated numeric outcomes, but the same calls work with user-provided real batches.
-- The key manual API is update_and_check(state, new_batch, ...).
+- The key manual API is update_and_check(state, new_batch); call update_and_check(state) once first to check the pilot.
 - Use out$continue_sampling and out$active_arms to decide what to sample next.
 - Use out$phase_result and out$messages to detect and report phase-end test outcomes.

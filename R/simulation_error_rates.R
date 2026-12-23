@@ -7,11 +7,11 @@
 #' @param psi1 First effect-size margin.
 #' @param psi2 Second effect-size margin.
 #' @param outcome_sd Common outcome standard deviation for all arms.
-#' @param initial_n_per_arm Initial sample size per arm used for initialization.
+#' @param n0 Phase-I pilot size per arm.
+#' @param m0 Phase-II pilot size.
 #' @param phase1_n_per_arm New samples per active arm per phase-1 round.
 #' @param phase2_n_per_batch New samples per batch in phase 2.
-#' @param max_phase1_rounds Max phase-1 rounds.
-#' @param max_phase2_rounds Max phase-2 rounds.
+#' @param max_rounds Max number of batches across both phases.
 #' @return A list containing reject_null, state, and optional error_message.
 simulate_seqbest_trial <- function(
     true_means,
@@ -21,11 +21,11 @@ simulate_seqbest_trial <- function(
     psi1 = 0,
     psi2 = 0.1,
     outcome_sd = 1,
-    initial_n_per_arm = 12L,
+    n0 = 30L,
+    m0 = 30L,
     phase1_n_per_arm = 4L,
     phase2_n_per_batch = 4L,
-    max_phase1_rounds = 1000L,
-    max_phase2_rounds = 1000L) {
+    max_rounds = 2000L) {
   if (!is.numeric(true_means) || length(true_means) < 2L) {
     stop("true_means must be a numeric vector with at least 2 arms")
   }
@@ -53,37 +53,27 @@ simulate_seqbest_trial <- function(
     )
   }
 
-  initial_data <- make_batch(arm_names, initial_n_per_arm)
+  initial_data <- make_batch(arm_names, n0)
 
-  state <- initialize_experiment(
+  state <- seqbest_start(
     initial_data = initial_data,
     alpha = alpha,
     beta = beta,
     psi1 = psi1,
     psi2 = psi2,
-    mu0 = mu0
+    mu0 = mu0,
+    n0 = n0,
+    m0 = m0
   )
 
-  phase1_sampler <- function(state, active_arms, round) {
-    make_batch(active_arms, phase1_n_per_arm)
-  }
-
-  phase2_sampler <- function(state, best_arm, round) {
-    make_batch(best_arm, phase2_n_per_batch)
+  # Draw from the known normal distributions; batch size depends on the phase.
+  sampler <- function(state, arms, round) {
+    n <- if (identical(state$stopping$phase, "phase2")) phase2_n_per_batch else phase1_n_per_arm
+    make_batch(arms, n)
   }
 
   out <- tryCatch(
-    run_two_phase_workflow(
-      state = state,
-      phase1_sampler = phase1_sampler,
-      phase1_arm_stopping_rule = phase1_arm_stopping_placeholder,
-      phase1_best_arm_test = phase1_best_arm_test_placeholder,
-      phase2_sampler = phase2_sampler,
-      phase2_stopping_rule = phase2_stopping_placeholder,
-      phase2_superiority_test = phase2_superiority_test_placeholder,
-      max_phase1_rounds = as.integer(max_phase1_rounds),
-      max_phase2_rounds = as.integer(max_phase2_rounds)
-    ),
+    seqbest_run(state, sampler, max_rounds = as.integer(max_rounds)),
     error = function(e) e
   )
 
@@ -111,11 +101,11 @@ simulate_seqbest_trial <- function(
 #' @param psi1 First effect-size margin.
 #' @param psi2 Second effect-size margin.
 #' @param outcome_sd Common outcome standard deviation.
-#' @param initial_n_per_arm Initial sample size per arm.
+#' @param n0 Phase-I pilot size per arm.
+#' @param m0 Phase-II pilot size.
 #' @param phase1_n_per_arm New samples per active arm in each phase-1 round.
 #' @param phase2_n_per_batch New samples in each phase-2 round.
-#' @param max_phase1_rounds Max phase-1 rounds.
-#' @param max_phase2_rounds Max phase-2 rounds.
+#' @param max_rounds Max number of batches across both phases.
 #' @param seed Optional integer seed for reproducibility.
 #' @return A list containing scenario-level estimates and replicate details.
 simulate_error_rates <- function(
@@ -128,11 +118,11 @@ simulate_error_rates <- function(
     psi1 = 0,
     psi2 = 0.1,
     outcome_sd = 1,
-    initial_n_per_arm = 12L,
+    n0 = 30L,
+    m0 = 30L,
     phase1_n_per_arm = 4L,
     phase2_n_per_batch = 4L,
-    max_phase1_rounds = 1000L,
-    max_phase2_rounds = 1000L,
+    max_rounds = 2000L,
     seed = NULL) {
   if (!is.null(seed)) {
     set.seed(seed)
@@ -156,11 +146,11 @@ simulate_error_rates <- function(
         psi1 = psi1,
         psi2 = psi2,
         outcome_sd = outcome_sd,
-        initial_n_per_arm = initial_n_per_arm,
+        n0 = n0,
+        m0 = m0,
         phase1_n_per_arm = phase1_n_per_arm,
         phase2_n_per_batch = phase2_n_per_batch,
-        max_phase1_rounds = max_phase1_rounds,
-        max_phase2_rounds = max_phase2_rounds
+        max_rounds = max_rounds
       )
 
       reject_vec[i] <- trial$reject_null
@@ -200,11 +190,11 @@ simulate_error_rates <- function(
       psi1 = psi1,
       psi2 = psi2,
       outcome_sd = outcome_sd,
-      initial_n_per_arm = initial_n_per_arm,
+      n0 = n0,
+      m0 = m0,
       phase1_n_per_arm = phase1_n_per_arm,
       phase2_n_per_batch = phase2_n_per_batch,
-      max_phase1_rounds = max_phase1_rounds,
-      max_phase2_rounds = max_phase2_rounds,
+      max_rounds = max_rounds,
       seed = seed
     ),
     null = null_res,

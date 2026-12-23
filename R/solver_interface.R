@@ -8,6 +8,11 @@
 #' @param beta The beta-level constraint.
 #' @param tol Numerical tolerance for the solver.
 #' @param hd_start Initial values for h1, h2, d1, d2.
+#' @param d1_bounds,d2_bounds Lower and upper limits for d1 and d2. The
+#'   default lower limit of 1 keeps the critical values mu0 + psi2 / d at or
+#'   below mu0 + psi2. d1 is capped at 20 because the Eq. 10 loss keeps
+#'   decreasing (very slowly) as d1 grows, so without a cap the optimizer
+#'   drifts toward d1 = Inf, h1 = 0 and never converges.
 #' @param ... Additional arguments passed to the solver.
 #' @return An object of class "seqbest_solver".
 
@@ -19,27 +24,56 @@ safe_log_dnorm_r <- function(x) {
   log(pmax(stats::dnorm(x), 1e-300))
 }
 
-population_variance_r <- function(values) {
+sample_variance_r <- function(values) {
   values <- as.numeric(values)
   if (length(values) < 2L) {
     return(1.0)
   }
 
-  mean((values - mean(values))^2)
+  stats::var(values)
 }
 
 hs_stats_r <- function(first_samps, K) {
   samp_vars <- rep(1.0, K)
-  samp_ps <- rep(1.0 / K, K)
+  # With no pilot, all means are equal, which gives p_i = 1/K below.
+  samp_means <- rep(0.0, K)
 
   if (length(first_samps)) {
     m <- min(length(first_samps), K)
     for (i in seq_len(m)) {
-      samp_vars[[i]] <- population_variance_r(first_samps[[i]])
+      samp_vars[[i]] <- sample_variance_r(first_samps[[i]])
+      samp_means[[i]] <- mean(as.numeric(first_samps[[i]]))
     }
   }
 
-  list(samp_vars = samp_vars, samp_ps = samp_ps)
+  list(samp_vars = samp_vars, samp_means = samp_means)
+}
+
+#' Estimated probability that each arm is selected at the end of phase I
+#'
+#' Plug-in estimate for p_i in Eq. 10: treat the pilot means as the true
+#' means and use the fact that every phase-I weighted mean has the same
+#' standard deviation tau = psi2 / (d1 h1). Then
+#'   p_i = P(Xbar_i is largest) = integral of phi(z) * prod_{j != i} Phi(z + (m_i - m_j) / tau) dz.
+#'
+#' @param means Pilot sample means, one per arm.
+#' @param tau Standard deviation of each phase-I weighted mean.
+#' @return Numeric vector of selection probabilities summing to 1.
+#' @keywords internal
+selection_probs_r <- function(means, tau) {
+  K <- length(means)
+  p <- vapply(seq_len(K), function(i) {
+    integrand <- function(z) {
+      out <- stats::dnorm(z)
+      for (j in seq_len(K)[-i]) {
+        out <- out * stats::pnorm(z + (means[i] - means[j]) / tau)
+      }
+      out
+    }
+    stats::integrate(integrand, -Inf, Inf)$value
+  }, numeric(1))
+
+  p / sum(p)
 }
 
 beta_integrand_r <- function(t, h1, h2, d1, d2, K, psi1, psi2) {
@@ -81,41 +115,29 @@ alpha_integrand_r <- function(t, h1, h2, d1, d2, K) {
   exp(log_val)
 }
 
-integrate_to_infinity_r <- function(integrand, lower, n_steps = 4000L) {
-  eps <- 1e-8
-  upper_u <- 1 - eps
-  h <- upper_u / n_steps
-
-  u0 <- ((seq_len(n_steps) - 1L) * h)
-  u1 <- (seq_len(n_steps) * h)
-  t0 <- lower + u0 / (1 - u0)
-  t1 <- lower + u1 / (1 - u1)
-  jac0 <- 1 / ((1 - u0)^2)
-  jac1 <- 1 / ((1 - u1)^2)
-  f0 <- integrand(t0) * jac0
-  f1 <- integrand(t1) * jac1
-
-  sum(0.5 * (f0 + f1) * h)
+integrate_to_infinity_r <- function(integrand, lower) {
+  # Adaptive quadrature. The tight tolerance keeps the finite-difference
+  # gradients in fit_h_d() stable.
+  stats::integrate(integrand, lower, Inf, rel.tol = 1e-10, subdivisions = 200L)$value
 }
 
-objective_r <- function(h1, h2, d1, d2, samp_vars, samp_ps) {
+objective_r <- function(h1, h2, d1, d2, samp_vars, samp_means, psi2) {
   sum_vars <- sum(samp_vars)
-  weighted_mean <- sum(samp_vars * samp_ps)
+  # Eq. 10: weight each arm's phase-II cost by its estimated selection probability.
+  samp_ps <- selection_probs_r(samp_means, tau = psi2 / (h1 * d1))
+  weighted_sum <- sum(samp_vars * samp_ps)
 
-  (h1^2 * d1^2 * sum_vars) + (h2^2 * d2^2 * weighted_mean)
+  # Eq. 10 without the 1/K on the phase-II term (a typo in the paper; Eq. 9 has none):
+  # f = d1^2 h1^2 sum_i s_i^2 + d2^2 h2^2 sum_i p_i s_i^2
+  (h1^2 * d1^2 * sum_vars) + (h2^2 * d2^2 * weighted_sum)
 }
 
-hs_eval_r <- function(hd, samp_vars, samp_ps, psi1, psi2, K, alpha, beta) {
-  if (length(hd) != 4L) {
-    stop("hd must contain exactly 4 parameters: h1, h2, d1, d2")
-  }
-
+# The two integrals in Theorem 1 (Eq. 1 and Eq. 2), without the loss.
+constraint_integrals_r <- function(hd, psi1, psi2, K) {
   h1 <- hd[[1]]
   h2 <- hd[[2]]
   d1 <- hd[[3]]
   d2 <- hd[[4]]
-
-  loss <- objective_r(h1, h2, d1, d2, samp_vars, samp_ps)
 
   beta_int <- integrate_to_infinity_r(
     function(t) beta_integrand_r(t, h1, h2, d1, d2, K, psi1, psi2),
@@ -126,6 +148,19 @@ hs_eval_r <- function(hd, samp_vars, samp_ps, psi1, psi2, K, alpha, beta) {
     function(t) alpha_integrand_r(t, h1, h2, d1, d2, K),
     h1
   )
+
+  c(beta_int = beta_int, alpha_int = alpha_int)
+}
+
+hs_eval_r <- function(hd, samp_vars, samp_means, psi1, psi2, K, alpha, beta) {
+  if (length(hd) != 4L) {
+    stop("hd must contain exactly 4 parameters: h1, h2, d1, d2")
+  }
+
+  loss <- objective_r(hd[[1]], hd[[2]], hd[[3]], hd[[4]], samp_vars, samp_means, psi2)
+  ints <- constraint_integrals_r(hd, psi1, psi2, K)
+  beta_int <- ints[["beta_int"]]
+  alpha_int <- ints[["alpha_int"]]
 
   beta_eq <- beta_int - (1 - beta)
   alpha_eq <- K * alpha_int - alpha
@@ -141,7 +176,8 @@ hs_eval_r <- function(hd, samp_vars, samp_ps, psi1, psi2, K, alpha, beta) {
 
 fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
                     alpha = 0.05, beta = 0.2, tol = 1e-8,
-                    hd_start = c(0.1, 0.1, 2, 2), ...) {
+                    hd_start = c(0.1, 0.1, 2, 2),
+                    d1_bounds = c(1, 20), d2_bounds = c(1, Inf), ...) {
   if (!requireNamespace("nloptr", quietly = TRUE)) {
     stop("Package 'nloptr' is required for SLSQP-style constrained optimization.")
   }
@@ -171,22 +207,22 @@ fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
 
   stats <- hs_stats_r(first_samps, K)
   samp_vars <- as.numeric(stats$samp_vars)
-  samp_ps <- as.numeric(stats$samp_ps)
+  samp_means <- as.numeric(stats$samp_means)
 
   eval_hd <- function(x) {
-    hs_eval_r(x, samp_vars, samp_ps, psi1, psi2, K, alpha, beta)
+    hs_eval_r(x, samp_vars, samp_means, psi1, psi2, K, alpha, beta)
   }
 
   x0 <- c(
     max(hd_start[1], 1e-6),
     max(hd_start[2], 1e-6),
-    min(max(hd_start[3], 6), 18),
-    min(max(hd_start[4], 1), 18)
+    min(max(hd_start[3], d1_bounds[1]), d1_bounds[2]),
+    min(max(hd_start[4], d2_bounds[1]), d2_bounds[2])
   )
 
+  # Objective only (no integrals), so the 8 finite-difference calls per step are cheap.
   eval_f <- function(x) {
-    out <- eval_hd(x)
-    as.numeric(out$loss)
+    objective_r(x[1], x[2], x[3], x[4], samp_vars, samp_means, psi2)
   }
 
   eval_grad_f <- function(x) {
@@ -204,15 +240,15 @@ fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
     grad
   }
 
+  # Constraints only (no loss): Eq. 1 = 1 - beta and Eq. 2 = alpha.
   eval_g_eq <- function(x) {
-    out <- eval_hd(x)
-    c(as.numeric(out$beta_eq), as.numeric(out$alpha_eq))
+    ints <- constraint_integrals_r(x, psi1, psi2, K)
+    c(ints[["beta_int"]] - (1 - beta), K * ints[["alpha_int"]] - alpha)
   }
 
   eval_jac_g_eq <- function(x) {
     eps <- 1e-6
-    base <- eval_g_eq(x)
-    jac <- matrix(0, nrow = length(base), ncol = length(x))
+    jac <- matrix(0, nrow = 2L, ncol = length(x))
     for (j in seq_along(x)) {
       xp <- x
       xm <- x
@@ -231,8 +267,8 @@ fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
     eval_grad_f = eval_grad_f,
     eval_g_eq = eval_g_eq,
     eval_jac_g_eq = eval_jac_g_eq,
-    lb = c(1e-6, 1e-6, 6, 1),
-    ub = c(Inf, Inf, 18, 18),
+    lb = c(1e-6, 1e-6, d1_bounds[1], d2_bounds[1]),
+    ub = c(Inf, Inf, d1_bounds[2], d2_bounds[2]),
     opts = list(
       algorithm = "NLOPT_LD_SLSQP",
       xtol_rel = tol,
