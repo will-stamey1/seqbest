@@ -42,7 +42,9 @@ default 30; use more for clearly non-normal outcomes).}
 A seqbest_state object with these fields:
   \describe{
     \item{params}{alpha, beta, psi1, psi2, mu0, n0, m0 and the fitted h1, h2, d1, d2.}
-    \item{fit}{How well the solver met the alpha and beta targets.}
+    \item{fit}{The achieved alpha and beta, and converged: TRUE if both are
+      within 0.001 of their targets and the solver reported no failure.
+      Otherwise seqbest_start() gives a warning.}
     \item{data}{Every observation, one row each: batch_id, phase, arm, outcome.}
     \item{phase}{"phase1", "phase2" or "done".}
     \item{stopped}{Named logical, TRUE for arms that met the phase-1 stopping rule.}

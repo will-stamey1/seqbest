@@ -102,7 +102,9 @@ check_batch <- function(batch, known_arms = NULL, what = "new_batch") {
 #' @return A seqbest_state object with these fields:
 #'   \describe{
 #'     \item{params}{alpha, beta, psi1, psi2, mu0, n0, m0 and the fitted h1, h2, d1, d2.}
-#'     \item{fit}{How well the solver met the alpha and beta targets.}
+#'     \item{fit}{The achieved alpha and beta, and converged: TRUE if both are
+#'       within 0.001 of their targets and the solver reported no failure.
+#'       Otherwise seqbest_start() gives a warning.}
 #'     \item{data}{Every observation, one row each: batch_id, phase, arm, outcome.}
 #'     \item{phase}{"phase1", "phase2" or "done".}
 #'     \item{stopped}{Named logical, TRUE for arms that met the phase-1 stopping rule.}
@@ -170,6 +172,7 @@ seqbest_start <- function(initial_data,
     alpha = alpha,
     beta = beta
   )
+  converged <- check_fit(solver_fit, alpha, beta)
 
   arms <- unique(initial_data$arm)
 
@@ -191,7 +194,7 @@ seqbest_start <- function(initial_data,
       fit = list(
         achieved_alpha = as.numeric(solver_fit$alphaback),
         achieved_beta = as.numeric(solver_fit$betaback),
-        converged = identical(as.numeric(solver_fit$error), 0),
+        converged = converged,
         message = as.character(solver_fit$error_message %||% "")
       ),
       data = data.frame(
@@ -212,6 +215,31 @@ seqbest_start <- function(initial_data,
   )
 
   add_rows(state, initial_data)
+}
+
+#' Warn if the fitted design misses its error targets
+#'
+#' @param fit Result of fit_h_d().
+#' @param alpha,beta The targets.
+#' @param tol Largest miss allowed on either target.
+#' @return TRUE if the solver reported no failure and both targets are met.
+#' @noRd
+check_fit <- function(fit, alpha, beta, tol = 0.001) {
+  problems <- c(
+    if (!isTRUE(abs(fit$alphaback - alpha) <= tol)) {
+      sprintf("The fitted design has type I error %.3g, but the target is %.3g.", fit$alphaback, alpha)
+    },
+    if (!isTRUE(abs(fit$betaback - beta) <= tol)) {
+      sprintf("The fitted design has power %.3g, but the target is %.3g.", 1 - fit$betaback, 1 - beta)
+    },
+    if (!identical(as.numeric(fit$error), 0)) {
+      sprintf("The solver reported a failure: %s", fit$error_message)
+    }
+  )
+  if (length(problems)) {
+    warning(paste(problems, collapse = " "), call. = FALSE)
+  }
+  length(problems) == 0L
 }
 
 #' Append checked observations to state$data, tagged with the current phase
