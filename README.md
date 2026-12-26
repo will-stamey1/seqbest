@@ -3,18 +3,24 @@
 
 # seqbest: Fast Sequential Sampling for Best Treatment Selection
 
-seqbest helps you choose the best of several treatments and test whether
-it beats a known standard, while keeping sample sizes small. It
-implements the two-phase sequential procedure of [Stamey et
+seqbest helps you identify the best of several candidate treatments and
+test whether it beats a known standard, while keeping sample sizes
+small. It implements the two-phase sequential procedure of [Stamey et
 al. (2026)](https://doi.org/10.1287/isre.2024.1537), which targets a
 type I error rate and a probability of correct selection that you
 choose.
 
 - **Phase 1** samples every treatment until its stopping rule is met,
-  then selects the one with the highest weighted mean. If that mean is
-  too low, the experiment ends without rejecting the null hypothesis.
-- **Phase 2** collects new data on the selected treatment only, then
-  tests it against the standard.
+  then selects the treatment with the highest weighted mean. If the
+  selected treatment’s mean is higher than a critical value, we proceed
+  to Phase 2. If that mean is too low, the experiment ends without
+  rejecting the null hypothesis.
+- **Phase 2** if Phase 1 does not conclude the experiment with a failure
+  to reject the null, Phase 2 collects new data on the selected
+  treatment only, then tests it against the standard. It concludes with
+  either a rejection of the null hypothesis (and final selection of the
+  selected arm over the standard) or a failure to reject which results
+  in retaining the standard.
 
 ## Installation
 
@@ -31,15 +37,18 @@ because the nloptr dependency is often built from source there.
 
 ## Example
 
-Here arm C is truly the best, with a mean 0.6 above the standard of 0.
-The outcomes are simulated, so `draw()` stands in for collecting real
-data.
+Here arm C is the true best treatment, with a mean 0.6 above the
+standard of 0. The outcomes are simulated, so `draw()` stands in for
+collecting real data.
 
 ``` r
 library(seqbest)
 set.seed(1)
 
+# specify the true state of the world
 means <- c(A = 0, B = 0.1, C = 0.6)
+
+# build data-generating process function
 draw <- function(arms, n) {
   data.frame(
     arm = rep(arms, each = n),
@@ -47,11 +56,11 @@ draw <- function(arms, n) {
   )
 }
 
-# Start with a pilot of 30 observations per arm
+# start with a pilot of 30 observations per arm
 pilot <- draw(c("A", "B", "C"), 30)
 start <- seqbest_start(pilot, alpha = 0.05, beta = 0.2, psi1 = 0, psi2 = 0.5, mu0 = 0)
 
-# Sample 5 at a time from each active arm until there is a decision
+# sample 5 at a time (i.e., n' = 5) from each active arm until there is a decision
 result <- seqbest_run(start, function(state, arms, round) draw(arms, 5))
 result
 #> seqbest experiment: done 
@@ -66,28 +75,33 @@ result
 #> Done: reject H0 for arm C. (Xbar 0.5139 + Ybar 0.5991) / 2 = 0.5565 >= mu0 + psi2/d2 = 0.3254.
 ```
 
-The main settings are:
+The experimenter-provided parameters are:
 
 - `mu0`: the known mean of the standard.
 - `psi2`: the smallest improvement over `mu0` that you want to be able
   to detect, in the units of your outcome. Always set this yourself,
   because the right value depends on your outcome.
 - `psi1`: an improvement over `mu0` that is too small to matter, below
-  `psi2`. The design assumes the other treatments are no better than
-  `mu0 + psi1`.
+  `psi2`. The design assumes the inferior treatments are no better than
+  `mu0 + psi1`. In the language of the Ranking and Selection literature,
+  `psi2` - `psi1` is the indifference zone (IZ) that is used to
+  distinguish the best treatment from inferior treatments at a rate of
+  1 - `beta`.
 - `alpha` and `beta`: the type I error rate, and one minus the
   probability of correct selection when the best treatment is `psi2`
   above `mu0`.
 
-## Using it with real data
+## Manually updating, batch by batch
 
 In a real experiment, outcomes usually arrive in batches. Add each batch
 with `seqbest_add()`, and use `next_arms()` to see which arms to sample
 next.
 
 ``` r
-# Check whether the pilot is already enough
+# check whether the pilot is already enough
 state <- seqbest_add(start)
+
+# "next_arms()" reports which arms still need to be sampled. 
 next_arms(state)
 #> [1] "A" "B" "C"
 
@@ -99,6 +113,7 @@ head(new_batch, 3)
 #> 2   A  0.7527406
 #> 3   A  0.4883298
 
+# update "state" with the newest batch
 state <- seqbest_add(state, new_batch)
 state$message
 #> [1] "Phase 1: sample arm(s) A, B, C."

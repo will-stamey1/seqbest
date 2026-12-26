@@ -66,7 +66,7 @@ The experimenter-provided parameters are:
 - `psi1`: an improvement over `mu0` that is too small to matter, below `psi2`. The design assumes the inferior treatments are no better than `mu0 + psi1`. In the language of the Ranking and Selection literature, `psi2` - `psi1` is the indifference zone (IZ) that is used to distinguish the best treatment from inferior treatments at a rate of 1 - `beta`. 
 - `alpha` and `beta`: the type I error rate, and one minus the probability of correct selection when the best treatment is `psi2` above `mu0`.
 
-## Using it with real data
+## Manually updating, batch by batch
 
 In a real experiment, outcomes usually arrive in batches.
 Add each batch with `seqbest_add()`, and use `next_arms()` to see which arms to sample next.
@@ -74,12 +74,15 @@ Add each batch with `seqbest_add()`, and use `next_arms()` to see which arms to 
 ```{r manual}
 # check whether the pilot is already enough
 state <- seqbest_add(start)
+
+# "next_arms()" reports which arms still need to be sampled. 
 next_arms(state)
 
 # Collect outcomes for those arms, then add them
 new_batch <- draw(next_arms(state), 5)
 head(new_batch, 3)
 
+# update "state" with the newest batch
 state <- seqbest_add(state, new_batch)
 state$message
 ```

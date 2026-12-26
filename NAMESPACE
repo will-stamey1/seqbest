@@ -2,9 +2,11 @@
 
 S3method(print,seqbest_state)
 S3method(summary,seqbest_state)
+export(initialize_experiment)
 export(next_arms)
 export(seqbest_add)
 export(seqbest_run)
 export(seqbest_start)
 export(simulate_error_rates)
 export(simulate_seqbest_trial)
+export(update_and_check)
