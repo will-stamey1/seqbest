@@ -1,16 +1,36 @@
 Package: seqbest
 Type: Package
-Title: What the Package Does (Title Case)
+Title: Fast Sequential Sampling for Best Treatment Selection
 Version: 0.1.0
 Authors@R: c(
     person(
-      "Jane", "Doe",
-      email = "jane@example.com",
+      "Will", "Stamey",
+      email = "wostamey@gmail.com",
       role = c("aut", "cre")
+    ),
+    person(
+      "Bhargab", "Chattopadhyay",
+      role = "ctb",
+      comment = "Co-designed the algorithm"
+    ),
+    person(
+      "Ken", "Kelley", 
+      role = "ctb",
+      comment = "Co-designed the algorithm"
+    ),
+    person(
+      "Tathagata", "Bandyopadhyay",
+      role = "ctb",
+      comment = "Co-designed the algorithm"
     )
   )
-Description: More about what it does (maybe more than one line).
-    Continuation lines should be indented.
+Description: Implements the two-phase sequential procedure of Stamey et al. 
+    (2026) for choosing the best of several treatments and testing it against a 
+    known standard. Phase 1 samples every treatment until its stopping rule is 
+    met and selects the best one. Phase 2 collects new data on the selected 
+    treatment and tests whether it beats the standard. The design targets a 
+    chosen type I error rate and probability of correct selection. Includes 
+    tools to check error and success rates via simulation.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Imports:
