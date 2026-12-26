@@ -150,6 +150,23 @@ phase2_weighted_mean <- function(state) {
 #'   in phase 2 (`state$phase` is "phase2" then, if batch sizes should differ).
 #' @param max_rounds Safety cap on the number of batches.
 #' @return The final seqbest_state object, with `$decision` filled in.
+#' @examples
+#' # Simulated outcomes: arm C is truly the best
+#' set.seed(1)
+#' means <- c(A = 0, B = 0.1, C = 0.6)
+#' draw <- function(arms, n) {
+#'   data.frame(
+#'     arm = rep(arms, each = n),
+#'     outcome = rnorm(n * length(arms), mean = rep(means[arms], each = n), sd = 2)
+#'   )
+#' }
+#'
+#' state <- seqbest_start(draw(names(means), 30), psi1 = 0, psi2 = 0.5, mu0 = 0)
+#'
+#' # Sample 5 at a time from each active arm until there is a decision
+#' result <- seqbest_run(state, function(state, arms, round) draw(arms, 5))
+#' result
+#' result$decision$recommendation
 #' @export
 seqbest_run <- function(state, sampler, max_rounds = 2000L) {
   if (!inherits(state, "seqbest_state")) {
@@ -191,6 +208,26 @@ seqbest_run <- function(state, sampler, max_rounds = 2000L) {
 #'   rules on the data already in the state.
 #' @return The updated seqbest_state object. See next_arms(), state$decision
 #'   and state$message, or print(state).
+#' @examples
+#' set.seed(1)
+#' pilot <- data.frame(
+#'   arm = rep(c("A", "B", "C"), each = 30),
+#'   outcome = rnorm(90, mean = rep(c(0, 0.1, 0.6), each = 30), sd = 2)
+#' )
+#' state <- seqbest_start(pilot, psi1 = 0, psi2 = 0.5, mu0 = 0)
+#'
+#' # Check whether the pilot is already enough
+#' state <- seqbest_add(state)
+#' next_arms(state)
+#'
+#' # Add 5 new observations from each arm that still needs them
+#' arms <- next_arms(state)
+#' new_batch <- data.frame(
+#'   arm = rep(arms, each = 5),
+#'   outcome = rnorm(5 * length(arms), mean = 0.3, sd = 2)
+#' )
+#' state <- seqbest_add(state, new_batch)
+#' state$message
 #' @export
 seqbest_add <- function(state, new_batch = NULL) {
   if (!inherits(state, "seqbest_state")) {

@@ -62,6 +62,14 @@ on.
 \details{
 The design weights every arm's expected phase 2 cost equally (1/K), not by
 selection probabilities estimated from the pilot as in Eq. 10 of the paper.
-This keeps the design stable from one pilot to the next. See
-\code{\link{seqbest-package}} for details.
+This keeps the design stable from one pilot to the next.
+}
+\examples{
+set.seed(1)
+pilot <- data.frame(
+  arm = rep(c("A", "B", "C"), each = 30),
+  outcome = rnorm(90, mean = rep(c(0, 0.1, 0.6), each = 30), sd = 2)
+)
+state <- seqbest_start(pilot, psi1 = 0, psi2 = 0.5, mu0 = 0)
+state
 }

@@ -59,3 +59,14 @@ A list containing scenario-level estimates and replicate details.
 \description{
 Estimate empirical Type I and Type II error rates by simulation
 }
+\examples{
+# Only 5 trials per scenario, to keep this quick. Use 1,000 or more for
+# real estimates.
+rates <- simulate_error_rates(
+  n_sim = 5,
+  null_means = c(A = 0, B = 0, C = 0),
+  alt_means = c(A = 0, B = 0, C = 0.5),
+  psi1 = 0, psi2 = 0.5, outcome_sd = 1, seed = 1
+)
+rates$estimates
+}

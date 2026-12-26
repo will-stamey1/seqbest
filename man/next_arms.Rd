@@ -16,3 +16,12 @@ Character vector of arm names: the arms still sampling in phase 1,
 \description{
 Arms to sample next
 }
+\examples{
+set.seed(1)
+pilot <- data.frame(
+  arm = rep(c("A", "B", "C"), each = 30),
+  outcome = rnorm(90, mean = rep(c(0, 0.1, 0.6), each = 30), sd = 2)
+)
+state <- seqbest_start(pilot, psi1 = 0, psi2 = 0.5, mu0 = 0)
+next_arms(state)
+}

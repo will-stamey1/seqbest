@@ -27,3 +27,24 @@ no batch right after seqbest_start() to see whether the pilot is already
 enough. Then sample next_arms(state) and pass the new data in, until
 next_arms(state) is empty and state$decision is filled in.
 }
+\examples{
+set.seed(1)
+pilot <- data.frame(
+  arm = rep(c("A", "B", "C"), each = 30),
+  outcome = rnorm(90, mean = rep(c(0, 0.1, 0.6), each = 30), sd = 2)
+)
+state <- seqbest_start(pilot, psi1 = 0, psi2 = 0.5, mu0 = 0)
+
+# Check whether the pilot is already enough
+state <- seqbest_add(state)
+next_arms(state)
+
+# Add 5 new observations from each arm that still needs them
+arms <- next_arms(state)
+new_batch <- data.frame(
+  arm = rep(arms, each = 5),
+  outcome = rnorm(5 * length(arms), mean = 0.3, sd = 2)
+)
+state <- seqbest_add(state, new_batch)
+state$message
+}

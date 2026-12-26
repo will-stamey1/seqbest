@@ -13,6 +13,14 @@
 #' @param phase2_n_per_batch New samples per batch in phase 2.
 #' @param max_rounds Max number of batches across both phases.
 #' @return A list containing reject_null, state, and optional error_message.
+#' @examples
+#' set.seed(1)
+#' trial <- simulate_seqbest_trial(
+#'   true_means = c(A = 0, B = 0, C = 0.5),
+#'   psi1 = 0, psi2 = 0.5, outcome_sd = 1
+#' )
+#' trial$reject_null
+#' trial$state
 #' @export
 simulate_seqbest_trial <- function(
     true_means,
@@ -109,6 +117,16 @@ simulate_seqbest_trial <- function(
 #' @param max_rounds Max number of batches across both phases.
 #' @param seed Optional integer seed for reproducibility.
 #' @return A list containing scenario-level estimates and replicate details.
+#' @examples
+#' # Only 5 trials per scenario, to keep this quick. Use 1,000 or more for
+#' # real estimates.
+#' rates <- simulate_error_rates(
+#'   n_sim = 5,
+#'   null_means = c(A = 0, B = 0, C = 0),
+#'   alt_means = c(A = 0, B = 0, C = 0.5),
+#'   psi1 = 0, psi2 = 0.5, outcome_sd = 1, seed = 1
+#' )
+#' rates$estimates
 #' @export
 simulate_error_rates <- function(
     n_sim = 500L,

@@ -50,3 +50,12 @@ A list containing reject_null, state, and optional error_message.
 \description{
 Simulate one seqbest trial under specified true arm means
 }
+\examples{
+set.seed(1)
+trial <- simulate_seqbest_trial(
+  true_means = c(A = 0, B = 0, C = 0.5),
+  psi1 = 0, psi2 = 0.5, outcome_sd = 1
+)
+trial$reject_null
+trial$state
+}

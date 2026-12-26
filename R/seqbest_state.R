@@ -82,8 +82,7 @@ check_batch <- function(batch, known_arms = NULL, what = "new_batch") {
 #'
 #' The design weights every arm's expected phase 2 cost equally (1/K), not by
 #' selection probabilities estimated from the pilot as in Eq. 10 of the paper.
-#' This keeps the design stable from one pilot to the next. See
-#' \code{\link{seqbest-package}} for details.
+#' This keeps the design stable from one pilot to the next.
 #'
 #' @param initial_data Pilot data: a data frame (or list) with columns arm and
 #'   outcome, and optionally batch_id. It must contain at least n0
@@ -113,6 +112,14 @@ check_batch <- function(batch, known_arms = NULL, what = "new_batch") {
 #'     \item{decision}{NULL until done, then the recommendation and the numbers behind it.}
 #'     \item{message}{A one-line description of where the procedure stands.}
 #'   }
+#' @examples
+#' set.seed(1)
+#' pilot <- data.frame(
+#'   arm = rep(c("A", "B", "C"), each = 30),
+#'   outcome = rnorm(90, mean = rep(c(0, 0.1, 0.6), each = 30), sd = 2)
+#' )
+#' state <- seqbest_start(pilot, psi1 = 0, psi2 = 0.5, mu0 = 0)
+#' state
 #' @export
 seqbest_start <- function(initial_data,
                           alpha = 0.05,
@@ -272,6 +279,14 @@ arm_outcomes <- function(state, arm, phase = "phase1") {
 #' @param state A seqbest_state object.
 #' @return Character vector of arm names: the arms still sampling in phase 1,
 #'   the selected arm in phase 2, and character(0) once a decision is reached.
+#' @examples
+#' set.seed(1)
+#' pilot <- data.frame(
+#'   arm = rep(c("A", "B", "C"), each = 30),
+#'   outcome = rnorm(90, mean = rep(c(0, 0.1, 0.6), each = 30), sd = 2)
+#' )
+#' state <- seqbest_start(pilot, psi1 = 0, psi2 = 0.5, mu0 = 0)
+#' next_arms(state)
 #' @export
 next_arms <- function(state) {
   state$next_arms
@@ -285,6 +300,14 @@ next_arms <- function(state) {
 #'   and sd; phase-2 n, mean and weighted mean (selected arm only); and status
 #'   (sampling, stopped, selected). The weighted means (Eq. 5 and 8) are the
 #'   Xbar and Ybar used by the tests; they are NA until their phase has ended.
+#' @examples
+#' set.seed(1)
+#' pilot <- data.frame(
+#'   arm = rep(c("A", "B", "C"), each = 30),
+#'   outcome = rnorm(90, mean = rep(c(0, 0.1, 0.6), each = 30), sd = 2)
+#' )
+#' state <- seqbest_start(pilot, psi1 = 0, psi2 = 0.5, mu0 = 0)
+#' summary(state)
 #' @export
 summary.seqbest_state <- function(object, ...) {
   arms <- names(object$stopped)

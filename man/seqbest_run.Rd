@@ -26,3 +26,21 @@ seqbest_add() until a decision is reached. All stopping rules and tests
 live in seqbest_add(); this function is only the loop. The rules are
 checked on the pilot data first, so phase 1 can end at n0 (Sec. 3.3.1.1).
 }
+\examples{
+# Simulated outcomes: arm C is truly the best
+set.seed(1)
+means <- c(A = 0, B = 0.1, C = 0.6)
+draw <- function(arms, n) {
+  data.frame(
+    arm = rep(arms, each = n),
+    outcome = rnorm(n * length(arms), mean = rep(means[arms], each = n), sd = 2)
+  )
+}
+
+state <- seqbest_start(draw(names(means), 30), psi1 = 0, psi2 = 0.5, mu0 = 0)
+
+# Sample 5 at a time from each active arm until there is a decision
+result <- seqbest_run(state, function(state, arms, round) draw(arms, 5))
+result
+result$decision$recommendation
+}
