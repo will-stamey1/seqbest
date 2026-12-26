@@ -57,3 +57,9 @@ Checks the pilot data, fits the design constants h1, h2, d1 and d2 with
 fit_h_d(), and returns the state that seqbest_add() and seqbest_run() work
 on.
 }
+\details{
+The design weights every arm's expected phase 2 cost equally (1/K), not by
+selection probabilities estimated from the pilot as in Eq. 10 of the paper.
+This keeps the design stable from one pilot to the next. See
+\code{\link{seqbest-package}} for details.
+}

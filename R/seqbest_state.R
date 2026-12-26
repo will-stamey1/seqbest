@@ -80,6 +80,11 @@ check_batch <- function(batch, known_arms = NULL, what = "new_batch") {
 #' fit_h_d(), and returns the state that seqbest_add() and seqbest_run() work
 #' on.
 #'
+#' The design weights every arm's expected phase 2 cost equally (1/K), not by
+#' selection probabilities estimated from the pilot as in Eq. 10 of the paper.
+#' This keeps the design stable from one pilot to the next. See
+#' \code{\link{seqbest-package}} for details.
+#'
 #' @param initial_data Pilot data: a data frame (or list) with columns arm and
 #'   outcome, and optionally batch_id. It must contain at least n0
 #'   observations for every arm, and it fixes the set of arms. The first n0

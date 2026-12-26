@@ -6,58 +6,6 @@ safe_log_dnorm_r <- function(x) {
   log(pmax(stats::dnorm(x), 1e-300))
 }
 
-sample_variance_r <- function(values) {
-  values <- as.numeric(values)
-  if (length(values) < 2L) {
-    return(1.0)
-  }
-
-  stats::var(values)
-}
-
-hs_stats_r <- function(first_samps, K) {
-  samp_vars <- rep(1.0, K)
-  # With no pilot, all means are equal, which gives p_i = 1/K below.
-  samp_means <- rep(0.0, K)
-
-  if (length(first_samps)) {
-    m <- min(length(first_samps), K)
-    for (i in seq_len(m)) {
-      samp_vars[[i]] <- sample_variance_r(first_samps[[i]])
-      samp_means[[i]] <- mean(as.numeric(first_samps[[i]]))
-    }
-  }
-
-  list(samp_vars = samp_vars, samp_means = samp_means)
-}
-
-#' Estimated probability that each arm is selected at the end of phase I
-#'
-#' Plug-in estimate for p_i in Eq. 10: treat the pilot means as the true
-#' means and use the fact that every phase-I weighted mean has the same
-#' standard deviation tau = psi2 / (d1 h1). Then
-#'   p_i = P(Xbar_i is largest) = integral of phi(z) * prod_{j != i} Phi(z + (m_i - m_j) / tau) dz.
-#'
-#' @param means Pilot sample means, one per arm.
-#' @param tau Standard deviation of each phase-I weighted mean.
-#' @return Numeric vector of selection probabilities summing to 1.
-#' @noRd
-selection_probs_r <- function(means, tau) {
-  K <- length(means)
-  p <- vapply(seq_len(K), function(i) {
-    integrand <- function(z) {
-      out <- stats::dnorm(z)
-      for (j in seq_len(K)[-i]) {
-        out <- out * stats::pnorm(z + (means[i] - means[j]) / tau)
-      }
-      out
-    }
-    stats::integrate(integrand, -Inf, Inf)$value
-  }, numeric(1))
-
-  p / sum(p)
-}
-
 beta_integrand_r <- function(t, h1, h2, d1, d2, K, psi1, psi2) {
   if (h1 <= 0 || h2 <= 0 || d1 <= 0 || d2 <= 0) {
     return(rep(0, length(t)))
@@ -103,15 +51,20 @@ integrate_to_infinity_r <- function(integrand, lower) {
   stats::integrate(integrand, lower, Inf, rel.tol = 1e-10, subdivisions = 200L)$value
 }
 
-objective_r <- function(h1, h2, d1, d2, samp_vars, samp_means, psi2) {
-  sum_vars <- sum(samp_vars)
-  # Eq. 10: weight each arm's phase-II cost by its estimated selection probability.
-  samp_ps <- selection_probs_r(samp_means, tau = psi2 / (h1 * d1))
-  weighted_sum <- sum(samp_vars * samp_ps)
-
-  # Eq. 10 without the 1/K on the phase-II term (a typo in the paper; Eq. 9 has none):
-  # f = d1^2 h1^2 sum_i s_i^2 + d2^2 h2^2 sum_i p_i s_i^2
-  (h1^2 * d1^2 * sum_vars) + (h2^2 * d2^2 * weighted_sum)
+# Loss for the design: the expected total sample size (Eq. 9-10), up to a constant.
+#
+# Difference from the paper: Eq. 10 weights each arm's phase-II cost by p_i, its
+# probability of being selected, estimated from the pilot. We use p_i = 1/K.
+# Pilot means are noisy, so estimated weights often put nearly all the weight on
+# one arm, and the design then changed a lot from one pilot to the next.
+#
+# With p_i = 1/K,
+#   f = d1^2 h1^2 sum_i s_i^2 + d2^2 h2^2 (1/K) sum_i s_i^2,
+# so the variances factor out and the design depends only on K, psi1 / psi2,
+# alpha and beta. The 1/K here is p_i. The further 1/K printed in front of the
+# phase-II term of Eq. 10 is left out, because Eq. 9 has none.
+objective_r <- function(h1, h2, d1, d2, K) {
+  (h1^2 * d1^2) + (h2^2 * d2^2) / K
 }
 
 # The two integrals in Theorem 1 (Eq. 1 and Eq. 2), without the loss.
@@ -134,12 +87,12 @@ constraint_integrals_r <- function(hd, psi1, psi2, K) {
   c(beta_int = beta_int, alpha_int = alpha_int)
 }
 
-hs_eval_r <- function(hd, samp_vars, samp_means, psi1, psi2, K, alpha, beta) {
+hs_eval_r <- function(hd, psi1, psi2, K, alpha, beta) {
   if (length(hd) != 4L) {
     stop("hd must contain exactly 4 parameters: h1, h2, d1, d2")
   }
 
-  loss <- objective_r(hd[[1]], hd[[2]], hd[[3]], hd[[4]], samp_vars, samp_means, psi2)
+  loss <- objective_r(hd[[1]], hd[[2]], hd[[3]], hd[[4]], K)
   ints <- constraint_integrals_r(hd, psi1, psi2, K)
   beta_int <- ints[["beta_int"]]
   alpha_int <- ints[["alpha_int"]]
@@ -158,7 +111,8 @@ hs_eval_r <- function(hd, samp_vars, samp_means, psi1, psi2, K, alpha, beta) {
 
 #' Fit the h and d parameters
 #'
-#' @param data A data object containing the observed outcomes and treatment data.
+#' @param data The pilot data: a data frame with columns arm and outcome, or a
+#'   list with one numeric vector per arm. Only the number of arms is used.
 #' @param psi1 Numeric value for the first treatment parameter.
 #' @param psi2 Numeric value for the second treatment parameter.
 #' @param K Number of treatment arms.
@@ -196,21 +150,12 @@ fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
     if (!all(c("arm", "outcome") %in% names(data))) {
       stop("data must contain 'arm' and 'outcome' columns")
     }
-
-    first_samps <- split(data$outcome, data$arm)
-    first_samps <- lapply(first_samps, as.numeric)
-  } else if (is.list(data)) {
-    first_samps <- lapply(data, as.numeric)
-  } else {
+  } else if (!is.list(data)) {
     stop("data must be a data frame or a list of numeric vectors")
   }
 
-  stats <- hs_stats_r(first_samps, K)
-  samp_vars <- as.numeric(stats$samp_vars)
-  samp_means <- as.numeric(stats$samp_means)
-
   eval_hd <- function(x) {
-    hs_eval_r(x, samp_vars, samp_means, psi1, psi2, K, alpha, beta)
+    hs_eval_r(x, psi1, psi2, K, alpha, beta)
   }
 
   x0 <- c(
@@ -222,7 +167,7 @@ fit_h_d <- function(data, psi1 = 0, psi2 = 0.1, K = NULL,
 
   # Objective only (no integrals), so the 8 finite-difference calls per step are cheap.
   eval_f <- function(x) {
-    objective_r(x[1], x[2], x[3], x[4], samp_vars, samp_means, psi2)
+    objective_r(x[1], x[2], x[3], x[4], K)
   }
 
   eval_grad_f <- function(x) {
